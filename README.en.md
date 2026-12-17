@@ -30,7 +30,13 @@ Get the current version from [Releases](https://github.com/Ma-benjiang/digital-h
 | macOS (Apple silicon / Intel) | `koubo-workbench-<version>.dmg` |
 | Windows x64 | `koubo-workbench-setup-<version>-amd64.exe` |
 
-The macOS disk image is ad hoc signed. The first time you open it, allow the app in System Settings → Privacy & Security. If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+The macOS disk image is ad hoc signed. Drag the app into Applications, then run this in Terminal before opening it:
+
+```sh
+xattr -cr /Applications/数字人口播工作台.app
+```
+
+If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Features
 
