@@ -89,7 +89,7 @@ Open Account settings and paste the keys you need:
 | --- | --- |
 | `DASHSCOPE_API_KEY` | Alibaba Model Studio: script, scene image, voice clone, Wan video |
 | `MINIMAX_API_KEY` | MiniMax: script, image, speech, H3 video |
-| `VOLCENGINE_API_KEY` | Volcengine: Ark chat / image / Seedance. An older `ARK_API_KEY` is read into this slot |
+| `VOLCENGINE_API_KEY` | Volcengine: Ark chat / image / Seedance |
 
 After you save a key, the app lists the models that key can call. Pick one from the list, or type a new model or endpoint ID. Script, image, voice, and video can each use a different provider, and that mix can be the default for new projects.
 

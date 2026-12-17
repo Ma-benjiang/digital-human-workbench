@@ -415,8 +415,8 @@ func TestOnlyThreeVendorsAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key, err := s.Key("VOLCENGINE_API_KEY"); err != nil || key != "legacy-ark-key" {
-		t.Fatalf("expected legacy ARK_API_KEY fallback, got %q %v", key, err)
+	if s.HasKey("VOLCENGINE_API_KEY") {
+		t.Fatal("ARK_API_KEY must not fill VOLCENGINE_API_KEY")
 	}
 	for _, oldKey := range []string{"ARK_API_KEY", "MIMO_API_KEY", "DOUBAO_API_KEY", "TEXT_API_KEY"} {
 		if err := s.SaveKey(oldKey, "x"); err == nil {

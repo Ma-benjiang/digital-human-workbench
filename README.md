@@ -89,7 +89,7 @@ go tool mygo dev
 | --- | --- |
 | `DASHSCOPE_API_KEY` | 阿里百炼：文案、场景图、声音复刻、Wan 视频 |
 | `MINIMAX_API_KEY` | MiniMax：文案、生图、语音、H3 视频 |
-| `VOLCENGINE_API_KEY` | 火山引擎：方舟对话 / 生图 / Seedance。旧的 `ARK_API_KEY` 会自动读入这一项 |
+| `VOLCENGINE_API_KEY` | 火山引擎：方舟对话 / 生图 / Seedance |
 
 保存后会在线拉取该 Key 下可用的模型，可以搜索选择，也可以手动填写新型号或接入点 ID。四项能力（文案、生图、配音、视频）可以各自选不同厂商，并设成新项目的默认配置。
 

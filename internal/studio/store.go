@@ -231,10 +231,6 @@ func New(dir string, v Vault) (*Store, error) {
 			s.keys[k] = val
 		} else if e != nil && !errors.Is(e, keyring.ErrNotFound) {
 			s.Warnings = append(s.Warnings, "系统密钥库读取失败："+k+"，请在账号设置中重新保存")
-		} else if k == "VOLCENGINE_API_KEY" {
-			if legacy, le := v.Get("ARK_API_KEY"); le == nil && legacy != "" {
-				s.keys[k] = legacy
-			}
 		}
 	}
 	return s, nil
@@ -277,9 +273,6 @@ func (s *Store) DeleteKey(k string) error {
 	}
 	if e := s.Vault.Delete(k); e != nil && !errors.Is(e, keyring.ErrNotFound) {
 		return e
-	}
-	if k == "VOLCENGINE_API_KEY" {
-		_ = s.Vault.Delete("ARK_API_KEY")
 	}
 	s.mu.Lock()
 	delete(s.keys, k)
