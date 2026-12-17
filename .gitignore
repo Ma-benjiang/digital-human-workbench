@@ -1,0 +1,7 @@
+.local/
+.mygo/
+release/
+build/
+*.log
+.env*
+.DS_Store

@@ -1,0 +1,10 @@
+{
+  "name": "数字人口播工作台",
+  "identifier": "com.koubo.workbench",
+  "version": "0.1.0",
+  "out": "release",
+  "slug": "koubo-workbench",
+  "i18n": {
+    "source": "zh-Hans"
+  }
+}
