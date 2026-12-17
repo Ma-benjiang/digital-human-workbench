@@ -1,62 +1,104 @@
+<div align="center">
+
+<img src="resources/icon.png" alt="数字人口播工作台" width="120">
+
 # 数字人口播工作台
 
-使用 MyGo 原生 UI 和 Go 的本地桌面应用，支持 macOS（Apple Silicon / Intel）及 Windows x64。制作过程直接调用供应商 HTTP API，不依赖 Codex、MCP、Node 或 Python。
+### 在自己电脑上，四步做出一条 15 秒带货短视频
 
-## 核心特点
+真人口播，或不出镜旁白带货。文案、场景图、克隆声音和视频都走你自己的 API Key，密钥留在系统钥匙串里。生成视频之前，可以先看文案、听配音、审画面。
 
-- **只接三家主流服务，每家 1 个统一 API Key**：仅支持 **阿里百炼**（`DASHSCOPE_API_KEY`）、**MiniMax**（`MINIMAX_API_KEY`）与 **字节火山引擎**（`VOLCENGINE_API_KEY`，兼容读取旧 `ARK_API_KEY`），移除其他厂商；保存 Key 后自动在线查询可用模型并按能力归类，支持搜索选择或手动输入任意新型号与接入点 ID。
-- **双创作模式**：支持「真人口播带货」（真人出镜对口型）与「不出镜旁白带货」（3–4 张不同场景分镜无缝切换 + 环境声/配乐轻混旁白），新建项目时选择并锁定模式。
-- **4 步引导式口播工作台**：面向非技术主播，按「1. 准备素材 → 2. 写文案与选场景 → 3. 配音与做视频 → 4. 导出成品」清晰引导，带字数与预计语速提醒、右侧 9:16 竖屏实时预览。
+[![Stars](https://img.shields.io/github/stars/Ma-benjiang/digital-human-workbench?style=flat&logo=github)](https://github.com/Ma-benjiang/digital-human-workbench/stargazers)
+[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](#从源码运行)
 
-## 使用流程
+[功能](#功能) · [两种成片](#两种成片) · [四步流程](#四步流程) · [快速开始](#快速开始) · [模型](#支持的模型) · [构建](#从源码运行)
 
-1. 打开 App，在「账号设置」填入要用到服务商的 API Key（每家仅 1 个，保存在 macOS Keychain / Windows Credential Manager），挑选快捷套餐或自由组合四项能力，可设为新项目默认配置。
-2. 点击「新建项目」选择「真人口播带货」或「不出镜旁白带货」，上传主播正面照（或可选静默佩戴模特照）、10–20 秒参考录音（或填写已有音色 ID）与商品图片，填写商品真实卖点。
-3. 在第 2 步撰写文案，或由 AI 一次生成 1–5 条候选口播文案进入候选池挑选（点「用到当前这条」或「加入视频列表」，建议 60–72 字，按实测约 5.0 字/秒对应 12–14.5 秒；已内置看图事实锚定 `observed_facts`、独立三拍字段 `hook`/`body`/`cta`/`spoken_text`/`visual_action`/`estimated_seconds`、6 种合规开场钩子库与跨次避重、`style_reference` 样稿仿写、防穿模安全动作与关闭推理模型冗余深度思考），可通过 AI 生成、从已有条目复用或本地上传场景图/分镜图。
-4. 在第 3 步先生成并试听本人克隆配音（默认接受 2–15 秒；选用阿里 `wan2.2-s2v` 对口型可到 20 秒），再在当前条目生成视频并审核。
-5. 在第 4 步选择导出文件夹。检测到 FFmpeg 时默认开启「自动防偏移」音轨策略：对口型模型（`wan2.2-s2v`）自动换回无损原配音并补齐尾段静音，生成式视频模型默认保留自带同步音轨以防口型漂移（也支持手动切换，可选整条文字字幕）；无 FFmpeg 时也可直接保存模型原片。
+</div>
 
-素材与产物复制到工程目录，工程文件不写入任何明文密钥。导入旧版配置时会自动将历史 `wan`／`doubao`／`seedance` 迁移为统一三家标识并清理已移除供应商配置。
+---
 
-人物保持主画面，商品辅助展示。当前字幕为整条文案展示，不包含逐字时间轴；口型必须人工验收，音轨替换不能修复口型错误。
+## 功能
 
-## 支持厂商与模型
+| | |
+| --- | --- |
+| **本机桌面应用** | macOS（Apple 芯片 / Intel）和 Windows x64。界面用 [MyGo](https://mygo.run/zh/docs/ui) 原生绘制，制作过程直接请求供应商 HTTP API。 |
+| **三家服务，各一把 Key** | 阿里百炼、MiniMax、字节火山引擎。每家只保存 1 个 Key，放在 macOS 钥匙串或 Windows 凭据管理器，工程文件里不写明文密钥。 |
+| **先审再花钱** | 文案、图片、配音、视频分步生成。每一步都可以预览，确认通过后再做下一步。 |
+| **断点可恢复** | 云端任务 ID 立刻落盘。软件关掉之后，已知任务只查询和下载，不会重新创建。提交结果不确定时会锁住，避免重复扣费。 |
+| **竖屏预览** | 右侧 9:16 预览。口播文案按约 5 字/秒估算时长，方便把一条口播落在 12–15 秒。 |
+| **单条做完再导出** | 当前一条视频走完审核后，用本机 FFmpeg 导出 MP4，或直接保存模型原片。 |
 
-| 能力 | 阿里百炼 (`DASHSCOPE_API_KEY`) | MiniMax (`MINIMAX_API_KEY`) | 字节火山引擎 (`VOLCENGINE_API_KEY`) |
+## 两种成片
+
+新建项目时选定，之后不再切换。
+
+| | 真人口播带货 | 不出镜旁白带货 |
+| --- | --- | --- |
+| 画面 | 主播出镜，固定机位，商品在身旁展示 | 3–4 个不同场景，一次交给同一个 15 秒视频模型 |
+| 素材 | 主播正面照、10–20 秒参考录音、商品图和卖点 | 商品图和卖点、旁白声音；饰品佩戴、上脸展示可以另附一张静默模特参考照 |
+| 声音 | 克隆本人声音，驱动对口型 | 默认由视频模型出环境声和很轻的配乐，再用 FFmpeg 混入清晰旁白；也可以改成模型直接出画外音 |
+| 转场 | 单场景，不切镜 | 动势匹配、移焦柔光、快速甩镜、推拉变焦、前景遮挡，五选一，写进该镜提示词 |
+| 视频模型 | 阿里 `wan2.2-s2v` 对口型，或 Wan 3.0 / MiniMax H3 / Seedance 2.0 | Wan 3.0、MiniMax H3、Seedance 2.0。对口型模型 `wan2.2-s2v` 不能用于这一模式 |
+
+人物可以对着商品静默佩戴或用手展示。提示词要求嘴唇自然闭合，画面里的人不对镜头讲话。
+
+## 四步流程
+
+1. **准备素材。** 填好要用的 API Key，上传照片、录音和商品图，写下真实卖点。已有音色 ID 时可以不重新克隆。
+2. **写文案。** 自己写，或让模型按商品图和卖点一次给出 1–5 条候选。选中一条用到当前视频。旁白带货会同时给出 3–4 个分镜：时间、景别、场景、动作、音效，以及从第 2 镜开始的转场。场景图可以生成、上传，或从本项目另一条里复用。
+3. **配音并做视频。** 先生成并试听克隆声音。口播默认 2–15 秒，阿里 `wan2.2-s2v` 最长 20 秒。时长合适、画面审核通过后，再提交视频。
+4. **导出。** 选择文件夹。装了 FFmpeg 时，对口型成片可以换回原配音并补上尾部静音；生成式视频默认保留模型自带音轨。旁白带货默认把清晰旁白和衰减后的环境声混在一起。也可以只保存模型原片。
+
+字幕目前是整段文案，没有逐字时间轴。口型需要人眼验收；换音轨不能修正口型。
+
+## 快速开始
+
+安装 [Go 1.27.4](https://go.dev/dl/)（与 `go.mod` 一致），然后：
+
+```sh
+git clone https://github.com/Ma-benjiang/digital-human-workbench.git
+cd digital-human-workbench
+go test ./...
+go tool mygo dev
+```
+
+打开后进入「账号设置」，填入要用到的 Key：
+
+| 环境变量名 | 服务 |
+| --- | --- |
+| `DASHSCOPE_API_KEY` | 阿里百炼：文案、场景图、声音复刻、Wan 视频 |
+| `MINIMAX_API_KEY` | MiniMax：文案、生图、语音、H3 视频 |
+| `VOLCENGINE_API_KEY` | 火山引擎：方舟对话 / 生图 / Seedance。旧的 `ARK_API_KEY` 会自动读入这一项 |
+
+保存后会在线拉取该 Key 下可用的模型，可以搜索选择，也可以手动填写新型号或接入点 ID。四项能力（文案、生图、配音、视频）可以各自选不同厂商，并设成新项目的默认配置。
+
+点击「生成」前会弹出确认。预估单价在「账号设置 → 高级设置」里选填；没填时显示「费用未知」，实际以供应商账单为准。
+
+## 支持的模型
+
+默认组合是阿里文案、生图、配音，加上 **MiniMax H3 Lite**、768P、9:16。
+
+| 能力 | 阿里百炼 | MiniMax | 字节火山引擎 |
 | --- | --- | --- | --- |
-| 文案 | `qwen3.5-plus` / `qwen-vl-plus` / `qwen-plus` 等（支持看图写稿） | `MiniMax-M2.7` (`chatcompletion_v2`) | `doubao-seed-1-6` 等方舟对话接口 |
-| 场景图 | `qwen-image-3.0-pro` | `image-01`（`subject_reference`） | `doubao-seedream-5-0-260128` |
-| 声音复刻／配音 | `qwen-audio-3.1-tts-plus` | `speech-2.8-hd` | `seed-icl-2.0` |
-| 口播视频 | `wan2.2-s2v`（音频驱动对口型）／`wan3.0-video` | `MiniMax-H3-Lite` / `H3` / `Highspeed` / `Max` | `doubao-seedance-2-0-260128` |
+| 文案 | `qwen3.5-plus` / `qwen-vl-plus` / `qwen-plus`，可看图写稿 | `MiniMax-M2.7` | `doubao-seed-1-6` 等方舟对话模型 |
+| 场景图 | `qwen-image-3.0-pro` | `image-01` | `doubao-seedream-5-0-260128` |
+| 声音 | `qwen-audio-3.1-tts-plus` | `speech-2.8-hd` | `seed-icl-2.0` |
+| 视频 | `wan2.2-s2v` 对口型，`wan3.0-video` | `MiniMax-H3-Lite` / `H3` / `Highspeed` / `Max` | `doubao-seedance-2-0-260128` |
 
-默认配置为：阿里文案 / 生图 / 配音 + **MiniMax H3 Lite**、768P、9:16。阿里与火山引擎生图均关闭中间产物水印以避免成片叠双水印，生图提示词会自动过滤原图杂物与电商卡片宣传字样。不同模型的分辨率会做本地校验：选用阿里 `wan2.2-s2v` 时直接以场景图和配音驱动口型，严格锁定画面与原声（支持 480P / 720P，比例与时长自动跟随素材）；使用音画同出模型（MiniMax H3 / Wan 3.0 / Seedance 2.0）时会自动将完整台词写入提示词并按配音时长匹配秒数。上传商品图后，支持识图的文案模型会自动看图写稿并关闭非必须的深度思考以提速（不支持识图或拒收关闭思考参数的模型会仅按需自动回退）。Seedance 真人场景需要填写供应商已授权的 `asset://` 肖像素材 ID；若火山控制台将语音技术与方舟分成两套密钥，建议配音改选阿里百炼或 MiniMax。
+阿里和火山的生图会关掉中间水印，避免成片叠两层水印。`wan2.2-s2v` 用场景图加配音锁住口型和原声，支持 480P / 720P，比例和时长跟随素材。Wan 3.0、H3、Seedance 会把完整台词写进提示词，并按配音秒数对齐。Seedance 的真人出镜需要供应商已授权的 `asset://` 肖像素材 ID。火山语音和方舟如果是两套 Key，配音可以改选阿里或 MiniMax。
 
-计费操作必须点击「生成」弹窗确认。单条预估价可在「账号设置 → 高级设置」选填，未填写时显示「费用未知」，实际以供应商账单为准。
+## 中断、数据与导出
 
-## 中断与恢复
+- 提交前保存输入快照。拿到云端任务 ID 后立即写入磁盘。重启后对已知任务只查询、只下载。
+- 提交超时、无法确认云端是否已创建任务时，标记为「待确认」并禁止再次提交。到供应商控制台核对后，可以填回原任务 ID，或手动解锁。
+- 暂停只停止本机等待，云端任务仍可能继续。未完成的任务留在「任务记录」，可以「继续未完成任务」。
+- 改了文案、场景或模型后，受影响的下游结果会过期，旧文件仍留在工程目录里。
+- 工程数据目录固定为 `com.koubo.workbench`，和窗口标题分开。升级前会把配置和工程元数据备份到该目录的 `backups/`，最多保留 10 份。
 
-- 提交前保存输入快照；取得云端任务 ID 后立即落盘。
-- 已知任务在重启后只查询并下载，下载失败可再次恢复，不重新创建任务。
-- 如果提交超时且无法确定是否创建任务，标记「待确认」，阻止再次提交。核实控制台后关联原任务 ID，或明确解除锁定。
-- 暂停仅停止本地等待，云端任务可能继续运行。未完成任务保留在「任务记录」中，可点击「继续未完成任务」。
-- 修改文案、场景或模型会使受影响的下游产物过期，旧文件保留。
+FFmpeg 不打包进应用，启动时也不下载。导出时会依次查找你指定的路径、系统 PATH、Mac 常见安装位置和应用缓存。没有 FFmpeg 时，可以选择下载固定版本的 [ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)（校验 SHA-256）、自己选一个本机文件，或只保存模型原片。
 
-## 数据存储与升级保护
-
-- **数据目录与界面显示名彻底解耦**：新装的数据与缓存目录永久固定为 `com.koubo.workbench`（与 `mygo.json` 中的 `identifier` 及系统密钥库服务名一致），以后即使更改应用显示名称，也不会新建空目录导致数据“消失”。
-- **历史目录自动兼容与防分裂合并**：启动时依次兼容读取 `com.koubo.workbench`、`口播工作台`、`数字人口播工作台` 等历史目录，不移动已有工程文件（保护绝对路径与 SHA-256 校验），并自动合并分散目录中缺失的工程索引与全局默认配置。
-- **跨版本升级前自动备份**：每次版本号或数据结构升级时，启动前自动将顶层配置与各工程 JSON 元数据备份到 `<数据目录>/backups/`（最多保留最近 10 份），同时记录 `storage-meta.json`。
-- **开发约束**：后续迭代严禁修改 `mygo.json` 的 `identifier`（`com.koubo.workbench`）或系统密钥库服务名，也不得将数据目录重新绑定到可变的应用显示名称。
-
-## FFmpeg
-
-不随安装包附带，不在启动时下载。依次检测用户选择、系统 PATH、Mac 常见安装目录与应用缓存。
-
-缺少时可由用户决定「一键下载合成组件」「选择本机文件」或只保存模型原片。点击下载后从固定版本的 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 获取对应平台文件并校验 SHA-256，取消或校验失败不会覆盖已有文件。
-
-## 开发与构建
-
-需要 Go 1.27.4（见 `go.mod`）。
+## 从源码运行
 
 ```sh
 go test ./...
@@ -66,13 +108,21 @@ go tool mygo dev
 go tool mygo build -platform darwin/universal,windows/amd64
 ```
 
-Mac 构建生成通用 `.app` 和 `.dmg`；Windows 构建生成可执行文件和 NSIS 安装程序（Mac 跨平台生成 Windows 安装程序需安装 `makensis`）。成品位于 `release/`。
+Mac 构建产物是通用 `.app` 和 `.dmg`。Windows 构建产物是可执行文件和 NSIS 安装包；在 Mac 上交叉制作 Windows 安装包需要 `makensis`。输出在 `release/`，该目录不进入 Git。
 
-默认构建为本地测试版本：Mac 使用 ad hoc 签名，尚未公证；Windows 未配置发布者签名。`.github/workflows/desktop.yml` 在 macOS 和 Windows 分别运行测试与打包。`KOUBO_DATA_DIR` 可指定隔离数据目录；`KOUBO_TEST_SCREENSHOT` 可输出界面测试截图（支持目录多页输出）。
+当前构建是本地测试包：Mac 使用 ad hoc 签名，尚未公证；Windows 没有发布者签名。`.github/workflows/desktop.yml` 会在 macOS 和 Windows 上分别跑测试和打包。
 
-## 接口参考
+开发时可以用 `KOUBO_DATA_DIR` 指定单独的数据目录，用 `KOUBO_TEST_SCREENSHOT` 把界面测试截到一个目录。
 
-- [MiniMax 视频创建](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) / [查询](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) / [生图 image-01](https://platform.minimax.cn/docs/api-reference/image-generation-generate) / [配音](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)
+## 接口
+
+- [MiniMax 视频创建](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) / [查询](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) / [生图](https://platform.minimax.cn/docs/api-reference/image-generation-generate) / [配音](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)
 - [阿里配音](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) / [音色复刻](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) / [Wan 视频](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)
-- [火山方舟 Seedream / Seedance](https://docs.volcengine.com/docs/ark) / [豆包语音复刻](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)
+- [火山方舟](https://docs.volcengine.com/docs/ark) / [豆包语音复刻](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)
 - [MyGo 原生 UI](https://mygo.run/zh/docs/ui)
+
+<div align="center">
+
+[![Star History](https://api.star-history.com/svg?repos=Ma-benjiang/digital-human-workbench&type=Date)](https://www.star-history.com/#Ma-benjiang/digital-human-workbench&Date)
+
+</div>
