@@ -30,7 +30,7 @@
 | macOS（Apple 芯片 / Intel） | `koubo-workbench-<版本>.dmg` |
 | Windows x64 | `koubo-workbench-setup-<版本>-amd64.exe` |
 
-macOS 安装包是 ad hoc 签名。第一次打开时，到「系统设置 → 隐私与安全性」里允许该应用。把应用拖进「应用程序」后，也可以在终端执行：
+macOS 安装包是 ad hoc 签名。若系统提示“无法验证开发者”或“已损坏”，在终端运行一次下方命令后即可正常打开：
 
 ```sh
 xattr -cr /Applications/数字人口播工作台.app
