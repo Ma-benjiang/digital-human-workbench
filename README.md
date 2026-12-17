@@ -8,15 +8,29 @@
 
 真人口播，或不出镜旁白带货。文案、场景图、克隆声音和视频都走你自己的 API Key，密钥留在系统钥匙串里。生成视频之前，可以先看文案、听配音、审画面。
 
+简体中文 | [English](README.en.md)
+
+[![Release](https://img.shields.io/github/v/release/Ma-benjiang/digital-human-workbench?color=blue&label=release)](https://github.com/Ma-benjiang/digital-human-workbench/releases/latest)
 [![Stars](https://img.shields.io/github/stars/Ma-benjiang/digital-human-workbench?style=flat&logo=github)](https://github.com/Ma-benjiang/digital-human-workbench/stargazers)
 [![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](#从源码运行)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)](#下载)
 
-[功能](#功能) · [两种成片](#两种成片) · [四步流程](#四步流程) · [快速开始](#快速开始) · [模型](#支持的模型) · [构建](#从源码运行)
+[下载](#下载) · [功能](#功能) · [两种成片](#两种成片) · [四步流程](#四步流程) · [快速开始](#快速开始) · [模型](#支持的模型) · [构建](#从源码运行)
 
 </div>
 
 ---
+
+## 下载
+
+到 [Releases](https://github.com/Ma-benjiang/digital-human-workbench/releases/latest) 下载当前版本。安装包文件名里带版本号，并附有 `SHA256SUMS`。
+
+| 系统 | 文件 |
+| --- | --- |
+| macOS（Apple 芯片 / Intel） | `koubo-workbench-<版本>.dmg` |
+| Windows x64 | `koubo-workbench-setup-<版本>-amd64.exe` |
+
+macOS 安装包是 ad hoc 签名。第一次打开时，到「系统设置 → 隐私与安全性」里允许该应用。Windows 安装包打开时若出现 SmartScreen 提示，选择仍要运行。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能
 
@@ -110,9 +124,22 @@ go tool mygo build -platform darwin/universal,windows/amd64
 
 Mac 构建产物是通用 `.app` 和 `.dmg`。Windows 构建产物是可执行文件和 NSIS 安装包；在 Mac 上交叉制作 Windows 安装包需要 `makensis`。输出在 `release/`，该目录不进入 Git。
 
-当前构建是本地测试包：Mac 使用 ad hoc 签名，尚未公证；Windows 没有发布者签名。`.github/workflows/desktop.yml` 会在 macOS 和 Windows 上分别跑测试和打包。
+往 `main` 推送或打开 Pull Request 时，`.github/workflows/desktop.yml` 会在 macOS 和 Windows 上跑测试并打包。发布见下一节。
 
 开发时可以用 `KOUBO_DATA_DIR` 指定单独的数据目录，用 `KOUBO_TEST_SCREENSHOT` 把界面测试截到一个目录。
+
+## 发布新版本
+
+1. 把 `mygo.json` 的 `version` 改成新版本，例如 `0.2.0`。
+2. 在 [CHANGELOG.md](CHANGELOG.md) 顶部加上 `## [0.2.0] - YYYY-MM-DD`，中英文各写一段。
+3. 提交并推到 `main`，再推送同名标签：
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+标签必须等于 `v` 加上 `mygo.json` 里的版本，否则发布工作流会直接停下。`.github/workflows/release.yml` 会分别构建 macOS 通用包和 Windows x64 安装包，校验通过后连同 `SHA256SUMS` 发布到该标签的 Release。
 
 ## 接口
 
