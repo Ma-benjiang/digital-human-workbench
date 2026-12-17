@@ -42,7 +42,7 @@ Windows 安装包打开时若出现 SmartScreen 提示，选择仍要运行。�
 
 | | |
 | --- | --- |
-| **本机桌面应用** | macOS（Apple 芯片 / Intel）和 Windows x64。界面用 [MyGo](https://mygo.run/zh/docs/ui) 原生绘制，制作过程直接请求供应商 HTTP API。 |
+| **本机桌面应用** | macOS（Apple 芯片 / Intel）和 Windows x64。界面用 [MyGo](https://github.com/egoist/mygo) 原生绘制，制作过程直接请求供应商 HTTP API。 |
 | **三家服务，各一把 Key** | 阿里百炼、MiniMax、字节火山引擎。每家只保存 1 个 Key，放在 macOS 钥匙串或 Windows 凭据管理器，工程文件里不写明文密钥。 |
 | **先审再花钱** | 文案、图片、配音、视频分步生成。每一步都可以预览，确认通过后再做下一步。 |
 | **断点可恢复** | 云端任务 ID 立刻落盘。软件关掉之后，已知任务只查询和下载，不会重新创建。提交结果不确定时会锁住，避免重复扣费。 |
@@ -152,7 +152,7 @@ git push origin v0.2.0
 - [MiniMax 视频创建](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) / [查询](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) / [生图](https://platform.minimax.cn/docs/api-reference/image-generation-generate) / [配音](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)
 - [阿里配音](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) / [音色复刻](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) / [Wan 视频](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)
 - [火山方舟](https://docs.volcengine.com/docs/ark) / [豆包语音复刻](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)
-- [MyGo 原生 UI](https://mygo.run/zh/docs/ui)
+- [MyGo](https://github.com/egoist/mygo) / [原生 UI 文档](https://mygo.run/zh/docs/ui)
 
 <div align="center">
 

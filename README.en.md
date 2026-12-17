@@ -42,7 +42,7 @@ If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGE
 
 | | |
 | --- | --- |
-| **Local desktop app** | macOS (Apple silicon / Intel) and Windows x64. The UI is native [MyGo](https://mygo.run/zh/docs/ui). Generation calls provider HTTP APIs directly. |
+| **Local desktop app** | macOS (Apple silicon / Intel) and Windows x64. The UI is native [MyGo](https://github.com/egoist/mygo). Generation calls provider HTTP APIs directly. |
 | **Three providers, one key each** | Alibaba Model Studio, MiniMax, and Volcengine. Each key is stored in the macOS Keychain or Windows Credential Manager. Project files never contain a plaintext key. |
 | **Review before you spend** | Script, image, voice, and video are separate steps. Preview each one and approve it before the next step. |
 | **Resume after a restart** | The cloud task ID is saved as soon as it exists. After the app closes, a known task is only queried and downloaded. It is not created again. If a submit result is uncertain, the step stays locked so it cannot be billed twice. |
@@ -152,7 +152,7 @@ The tag must be `v` plus the `version` in `mygo.json`. Otherwise the release wor
 - [MiniMax video create](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) / [query](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) / [image](https://platform.minimax.cn/docs/api-reference/image-generation-generate) / [speech](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)
 - [Alibaba speech](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) / [voice clone](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) / [Wan video](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)
 - [Volcengine Ark](https://docs.volcengine.com/docs/ark) / [Doubao voice clone](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)
-- [MyGo native UI](https://mygo.run/zh/docs/ui)
+- [MyGo](https://github.com/egoist/mygo) / [native UI docs](https://mygo.run/zh/docs/ui)
 
 <div align="center">
 
