@@ -1029,63 +1029,7 @@ func (a *app) export(raw bool) {
 	}, func() { a.stopPreview() })
 }
 
-const (
-	appVersion      = "0.1.0"
-	stableStorageID = studio.StorageID
-)
-
-var storageDirOrder = []string{stableStorageID, "口播工作台", "数字人口播工作台"}
-
-func hasStoreData(dir string) bool {
-	for _, name := range []string{"registry.json", "jobs.json", "defaults.json", "models-cache.json", "ffmpeg.json", "storage-meta.json"} {
-		if studio.Exists(filepath.Join(dir, name)) {
-			return true
-		}
-	}
-	return false
-}
-
-func storageDirCandidates(defaultDir string) []string {
-	cleanDefault := filepath.Clean(defaultDir)
-	parent := filepath.Dir(cleanDefault)
-	seen := map[string]bool{}
-	out := make([]string, 0, len(storageDirOrder)+1)
-	add := func(dir string) {
-		c := filepath.Clean(dir)
-		if c == "" || seen[c] {
-			return
-		}
-		seen[c] = true
-		out = append(out, c)
-	}
-	for _, name := range storageDirOrder {
-		add(filepath.Join(parent, name))
-	}
-	add(cleanDefault)
-	return out
-}
-
-func resolveDataDir(defaultDir string) string {
-	for _, candidate := range storageDirCandidates(defaultDir) {
-		if hasStoreData(candidate) {
-			return candidate
-		}
-	}
-	return filepath.Join(filepath.Dir(filepath.Clean(defaultDir)), stableStorageID)
-}
-
-func hasCachedFFmpeg(cacheDir string) bool {
-	return studio.Exists(filepath.Join(cacheDir, "ffmpeg", "ffmpeg")) || studio.Exists(filepath.Join(cacheDir, "ffmpeg", "ffmpeg.exe"))
-}
-
-func resolveCacheDir(defaultCache string) string {
-	for _, candidate := range storageDirCandidates(defaultCache) {
-		if hasCachedFFmpeg(candidate) {
-			return candidate
-		}
-	}
-	return filepath.Join(filepath.Dir(filepath.Clean(defaultCache)), stableStorageID)
-}
+const appVersion = "0.1.0"
 
 func main() {
 	mygo.App.SetName("数字人口播工作台")
@@ -1109,14 +1053,9 @@ func main() {
 		if e != nil {
 			log.Fatal(e)
 		}
-		origUserData := dir
-		override := os.Getenv("KOUBO_DATA_DIR")
-		if override != "" {
+		if override := os.Getenv("KOUBO_DATA_DIR"); override != "" {
 			dir = override
 			cache = filepath.Join(override, "cache")
-		} else {
-			dir = resolveDataDir(dir)
-			cache = resolveCacheDir(cache)
 		}
 		mygo.App.SetPath(mygo.PathUserData, dir)
 		mygo.App.SetPath(mygo.PathCache, cache)
@@ -1125,11 +1064,6 @@ func main() {
 			mygo.Dialog.Error("无法打开工程库", e.Error())
 			mygo.App.Quit()
 			return
-		}
-		if override == "" {
-			if _, err := s.MergeLegacyProjects(storageDirCandidates(origUserData)); err != nil {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("合并历史工程索引失败：%v", err))
-			}
 		}
 		if err := s.PrepareUpgradeBackup(appVersion); err != nil {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("升级前自动备份失败：%v", err))
