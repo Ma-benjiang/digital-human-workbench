@@ -22,6 +22,99 @@ type StorageMeta struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
+// MergeLegacyProjects discovers projects stored in earlier display-name folders
+// and registers missing entries into this store without moving or altering old files.
+func (s *Store) MergeLegacyProjects(candidateDirs []string) (int, error) {
+	s.action.Lock()
+	defer s.action.Unlock()
+
+	selfDir := filepath.Clean(s.Dir)
+	seenCandidates := map[string]bool{selfDir: true}
+
+	seenID := map[string]bool{}
+	seenRoot := map[string]bool{}
+	for _, dead := range s.loadDeletedTombstones() {
+		if dead.ID != "" {
+			seenID[dead.ID] = true
+		}
+		if strings.TrimSpace(dead.Root) != "" {
+			seenRoot[filepath.Clean(dead.Root)] = true
+		}
+	}
+	s.mu.Lock()
+	for _, r := range s.Refs {
+		seenID[r.ID] = true
+		seenRoot[filepath.Clean(r.Root)] = true
+	}
+	s.mu.Unlock()
+
+	var toAdd []ProjectRef
+	for _, rawDir := range candidateDirs {
+		if strings.TrimSpace(rawDir) == "" {
+			continue
+		}
+		other := filepath.Clean(rawDir)
+		if seenCandidates[other] {
+			continue
+		}
+		seenCandidates[other] = true
+
+		info, err := os.Stat(other)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+
+		regFile := filepath.Join(other, "registry.json")
+		if Exists(regFile) {
+			var refs []ProjectRef
+			if err := Read(regFile, &refs); err != nil {
+				s.addWarning(fmt.Sprintf("跳过损坏的历史工程列表 %s：%v", other, err))
+			} else {
+				for _, ref := range refs {
+					cleanRoot := filepath.Clean(ref.Root)
+					if ref.ID == "" || ref.Root == "" || seenID[ref.ID] || seenRoot[cleanRoot] {
+						continue
+					}
+					if !Exists(filepath.Join(ref.Root, "project.json")) || !Exists(filepath.Join(ref.Root, "script.json")) {
+						continue
+					}
+					seenID[ref.ID] = true
+					seenRoot[cleanRoot] = true
+					toAdd = append(toAdd, ref)
+				}
+			}
+		}
+
+		for _, name := range []string{"defaults.json", "ffmpeg.json"} {
+			src := filepath.Join(other, name)
+			dst := filepath.Join(s.Dir, name)
+			if !Exists(dst) && Exists(src) {
+				if err := Copy(src, dst); err != nil {
+					s.addWarning(fmt.Sprintf("复制历史配置 %s 失败：%v", name, err))
+				}
+			}
+		}
+	}
+
+	if len(toAdd) == 0 {
+		return 0, nil
+	}
+
+	s.mu.Lock()
+	prevLen := len(s.Refs)
+	s.Refs = append(s.Refs, toAdd...)
+	snapshot := append([]ProjectRef{}, s.Refs...)
+	s.mu.Unlock()
+
+	if err := Write(filepath.Join(s.Dir, "registry.json"), snapshot); err != nil {
+		s.mu.Lock()
+		s.Refs = s.Refs[:prevLen]
+		s.mu.Unlock()
+		return 0, err
+	}
+	return len(toAdd), nil
+}
+
 // PrepareUpgradeBackup snapshots project JSON metadata before recording a new app
 // or schema version in storage-meta.json, retaining at most maxUpgradeBackups copies.
 func (s *Store) PrepareUpgradeBackup(appVersion string) error {

@@ -155,7 +155,10 @@ func TestVolcengineStreamingRetainsFinalChunk(t *testing.T) {
 	}
 }
 func TestUnsupportedVendorsRejectedAndUnifiedKeys(t *testing.T) {
-	for _, bad := range []string{"wan", "doubao", "seedance", "mimo", "openai", "unknown"} {
+	if NormalizeVendor("wan") != "aliyun" || NormalizeVendor("doubao") != "volcengine" || NormalizeVendor("seedance") != "volcengine" {
+		t.Fatal("legacy vendor normalization broken")
+	}
+	for _, bad := range []string{"mimo", "openai", "unknown"} {
 		if NormalizeVendor(bad) != "" {
 			t.Fatalf("expected empty normalization for %s", bad)
 		}

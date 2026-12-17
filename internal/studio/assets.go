@@ -47,20 +47,44 @@ func NormalizeConfig(c M) M {
 		out["rates"] = Clone(Obj(src["rates"]))
 	}
 
+	// Text provider & endpoints (supports migrating legacy "text" object)
 	tp := providers.NormalizeVendor(Str(src["text_provider"]))
+	if tp == "" && src["text"] != nil {
+		tp = providers.NormalizeVendor(Str(Obj(src["text"])["provider"]))
+	}
 	if tp == "" {
 		tp = "aliyun"
 	}
 	out["text_provider"] = tp
+	if legacyText := Obj(src["text"]); len(legacyText) > 0 {
+		if nv := providers.NormalizeVendor(Str(legacyText["provider"])); nv != "" {
+			dst := Obj(Obj(out["texts"])[nv])
+			for _, f := range []string{"model", "base_url"} {
+				if Str(legacyText[f]) != "" {
+					dst[f] = legacyText[f]
+				}
+			}
+		}
+	}
 	mergeVendorGroup(Obj(out["texts"]), Obj(src["texts"]))
 
+	// Image provider & endpoints (supports migrating legacy "image" object)
 	ip := providers.NormalizeVendor(Str(src["image_provider"]))
 	if ip == "" {
 		ip = "aliyun"
 	}
 	out["image_provider"] = ip
+	if legacyImg := Obj(src["image"]); len(legacyImg) > 0 {
+		dst := Obj(Obj(out["images"])["aliyun"])
+		for _, f := range []string{"model", "base_url", "size"} {
+			if Str(legacyImg[f]) != "" {
+				dst[f] = legacyImg[f]
+			}
+		}
+	}
 	mergeVendorGroup(Obj(out["images"]), Obj(src["images"]))
 
+	// Voice provider & endpoints (drops mimo, maps doubao -> volcengine)
 	vp := providers.NormalizeVendor(Str(src["voice_provider"]))
 	if vp == "" {
 		vp = "aliyun"
@@ -68,12 +92,15 @@ func NormalizeConfig(c M) M {
 	out["voice_provider"] = vp
 	mergeVendorGroup(Obj(out["voices"]), Obj(src["voices"]))
 
+	// Video provider & endpoints (maps wan -> aliyun, seedance -> volcengine)
 	vdp := providers.NormalizeVendor(Str(src["video_provider"]))
 	if vdp == "" {
 		vdp = "minimax"
 	}
 	out["video_provider"] = vdp
 	mergeVendorGroup(Obj(out["videos"]), Obj(src["videos"]))
+
+	// Ensure migrated resolution is valid for selected video model
 	vModel := Str(Obj(Obj(out["videos"])[vdp])["model"])
 	cap := providers.Describe(vdp, "video", vModel)
 	if len(cap.Resolutions) > 0 && !contains(cap.Resolutions, Str(out["resolution"])) {
@@ -202,10 +229,8 @@ func (p *Project) Invalidate() error {
 	return p.Save()
 }
 func (p *Project) Unresolved() bool {
-	for _, stage := range []string{"text", "enroll"} {
-		if contains([]string{"submitting", "pending", "uncertain", "download_failed"}, Str(p.StageRecord("project", stage)["status"])) {
-			return true
-		}
+	if contains([]string{"submitting", "pending", "uncertain", "download_failed"}, Str(p.StageRecord("project", "enroll")["status"])) {
+		return true
 	}
 	for _, shot := range p.Script {
 		for _, st := range AllShotCheckStages {

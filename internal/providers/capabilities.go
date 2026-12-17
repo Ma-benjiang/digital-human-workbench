@@ -59,7 +59,7 @@ func TransitionDirective(t string) string {
 
 var SupportedVendors = []string{"aliyun", "minimax", "volcengine"}
 
-// NormalizeMode maps a project mode to a supported creation category. An empty or unknown mode is talking-head.
+// NormalizeMode maps project mode values to a supported creation category, defaulting legacy projects to talking_head.
 func NormalizeMode(m string) string {
 	switch strings.TrimSpace(strings.ToLower(m)) {
 	case ModeVoiceoverBroll:
@@ -94,8 +94,12 @@ func IsAliyunS2V(provider, model string) bool {
 
 func NormalizeVendor(p string) string {
 	switch p {
-	case "aliyun", "minimax", "volcengine":
-		return p
+	case "aliyun", "wan":
+		return "aliyun"
+	case "minimax":
+		return "minimax"
+	case "volcengine", "doubao", "seedance":
+		return "volcengine"
 	default:
 		return ""
 	}

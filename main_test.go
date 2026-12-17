@@ -212,6 +212,94 @@ func TestDefaultSettingsAndWelcomeWithoutProject(t *testing.T) {
 	}
 }
 
+func TestResolveDataDirPreservesLegacyData(t *testing.T) {
+	t.Run("fresh install uses stable bundle id regardless of display name", func(t *testing.T) {
+		base := t.TempDir()
+		futureDir := filepath.Join(base, "未来新名字")
+		want := filepath.Join(base, stableStorageID)
+		if got := resolveDataDir(futureDir); got != want {
+			t.Fatalf("fresh install got %q want %q", got, want)
+		}
+	})
+
+	t.Run("legacy display dir beats window-state-only current dir", func(t *testing.T) {
+		base := t.TempDir()
+		newDir := filepath.Join(base, "数字人口播工作台")
+		legacyDir := filepath.Join(base, "口播工作台")
+		_ = os.MkdirAll(newDir, 0700)
+		_ = os.MkdirAll(legacyDir, 0700)
+		if err := os.WriteFile(filepath.Join(newDir, "window-state.json"), []byte(`{"width":1440}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(legacyDir, "registry.json"), []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveDataDir(newDir); got != legacyDir {
+			t.Fatalf("legacy fallback got %q want %q", got, legacyDir)
+		}
+	})
+
+	t.Run("stable bundle dir stays primary after future renames", func(t *testing.T) {
+		base := t.TempDir()
+		stableDir := filepath.Join(base, stableStorageID)
+		futureDir := filepath.Join(base, "未来新名字")
+		_ = os.MkdirAll(stableDir, 0700)
+		if err := os.WriteFile(filepath.Join(stableDir, "registry.json"), []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveDataDir(futureDir); got != stableDir {
+			t.Fatalf("stable dir got %q want %q", got, stableDir)
+		}
+	})
+
+	t.Run("current display dir preserved when renamed in future", func(t *testing.T) {
+		base := t.TempDir()
+		currentDir := filepath.Join(base, "数字人口播工作台")
+		futureDir := filepath.Join(base, "未来新名字")
+		_ = os.MkdirAll(currentDir, 0700)
+		if err := os.WriteFile(filepath.Join(currentDir, "registry.json"), []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveDataDir(futureDir); got != currentDir {
+			t.Fatalf("current display dir fallback got %q want %q", got, currentDir)
+		}
+	})
+}
+
+func TestResolveCacheDirStableAndLegacy(t *testing.T) {
+	t.Run("fresh install uses stable bundle id", func(t *testing.T) {
+		base := t.TempDir()
+		futureCache := filepath.Join(base, "未来新名字")
+		want := filepath.Join(base, stableStorageID)
+		if got := resolveCacheDir(futureCache); got != want {
+			t.Fatalf("fresh cache got %q want %q", got, want)
+		}
+	})
+
+	t.Run("reuses cached ffmpeg in legacy dir", func(t *testing.T) {
+		base := t.TempDir()
+		currentCache := filepath.Join(base, "数字人口播工作台")
+		legacyCache := filepath.Join(base, "口播工作台")
+		_ = os.MkdirAll(filepath.Join(legacyCache, "ffmpeg"), 0700)
+		if err := os.WriteFile(filepath.Join(legacyCache, "ffmpeg", "ffmpeg"), []byte("bin"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCacheDir(currentCache); got != legacyCache {
+			t.Fatalf("legacy cache got %q want %q", got, legacyCache)
+		}
+
+		// Stable dir takes priority once populated.
+		stableCache := filepath.Join(base, stableStorageID)
+		_ = os.MkdirAll(filepath.Join(stableCache, "ffmpeg"), 0700)
+		if err := os.WriteFile(filepath.Join(stableCache, "ffmpeg", "ffmpeg"), []byte("bin"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveCacheDir(filepath.Join(base, "未来新名字")); got != stableCache {
+			t.Fatalf("stable cache got %q want %q", got, stableCache)
+		}
+	})
+}
+
 func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	s, e := studio.New(t.TempDir(), testVault{})
 	if e != nil {
@@ -226,7 +314,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.State["text"] = studio.M{
-		"status":  "failed",
+		"status":  "uncertain",
 		"message": "网络请求未完成（连接被拒绝）",
 	}
 	if err := p.Save(); err != nil {
@@ -248,7 +336,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	}
 	saveShot(t, tt, "step2-error")
 
-	// A failed text draft can be edited and saved, then generated again.
+	// Changing hook_type and saving is not blocked by legacy uncertain text status.
 	a.config["hook_type"] = "日常场景"
 	a.dirty = true
 	if !a.save() {

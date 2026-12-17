@@ -448,6 +448,9 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 						cSec = float64(cChars) / 5.0
 					}
 					cHookType := studio.Str(cand["hook_type"])
+					if cHookType == "" {
+						cHookType = studio.Str(cand["angle"])
+					}
 					cTitle := studio.Str(cand["title"])
 					if cTitle == "" {
 						cTitle = fmt.Sprintf("候选 %d", i+1)
@@ -518,6 +521,9 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 			a.field(c, a.shot, "sound_design", "整体声音与氛围要求（仅环境声 + 极轻器乐配乐，严禁镜头内人声）", false)
 		}
 		hookType := studio.Str(a.shot["hook_type"])
+		if hookType == "" {
+			hookType = studio.Str(a.shot["angle"])
+		}
 		hookBeat := studio.Str(a.shot["hook"])
 		bodyBeat := studio.Str(a.shot["body"])
 		ctaBeat := studio.Str(a.shot["cta"])

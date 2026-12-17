@@ -339,6 +339,10 @@ func (s *Store) importProject(root string) ([]ProjectRef, error) {
 		if Str(cfg["name"]) != "" {
 			name = Str(cfg["name"])
 		}
+		var brief M
+		if Read(filepath.Join(dir, "brief.json"), &brief) == nil && Str(brief["product"]) != "" {
+			name = Str(brief["product"])
+		}
 		r := ProjectRef{id, dir, name}
 		s.mu.Lock()
 		s.Refs = append(s.Refs, r)
@@ -351,6 +355,7 @@ func (s *Store) importProject(root string) ([]ProjectRef, error) {
 	if err := Write(filepath.Join(s.Dir, "registry.json"), s.References()); err != nil {
 		return added, err
 	}
+	s.clearDeletedTombstones(added)
 	return added, nil
 }
 func DefaultConfig() M {
@@ -719,6 +724,13 @@ func (p *Project) ImagePromptForSlot(shot M, idx int) string {
 	}
 	return t + Str(shot["scene"]) + "整体自然实拍质感，不添加任何字幕、价格、标签或宣传文字。"
 }
+func (p *Project) legacyImagePrompt(shot M) string {
+	t := "图1是人物定妆照，保持同一人的面部特征和服装，正面半身，嘴部清晰无遮挡。"
+	if p.Local(p.Config["product_image"]) != "" {
+		t += "图2是产品参考图，保持其外观、颜色和比例。"
+	}
+	return t + Str(shot["scene"]) + "不添加字幕、价格或宣传文字。"
+}
 func (p *Project) imageFingerprint(shot M) string {
 	return p.imageFingerprintSlot(shot, 0)
 }
@@ -745,6 +757,9 @@ func (p *Project) imageFingerprintSlot(shot M, idx int) string {
 	}
 	slot := slots[idx]
 	override := Str(slot["image_override"])
+	if idx == 0 && override == "" {
+		override = Str(shot["image_override"])
+	}
 	if override != "" {
 		return Digest(M{"override": Hash(p.Local(override))})
 	}
@@ -767,6 +782,26 @@ func (p *Project) imageFingerprintSlot(shot M, idx int) string {
 		"config":   p.ImageConfig(),
 		"scene":    Str(slot["scene"]),
 	})
+}
+func (p *Project) legacyImageFingerprints(shot M) []string {
+	if p.IsVoiceoverBroll() || Str(shot["image_override"]) != "" {
+		return nil
+	}
+	var prod any
+	if file := p.Local(p.Config["product_image"]); file != "" {
+		prod = Hash(file)
+	}
+	fps := make([]string, 0, 2)
+	for _, prompt := range []string{p.legacyImagePrompt(shot), p.ImagePrompt(shot)} {
+		fps = append(fps, Digest(M{
+			"provider": p.Config["image_provider"],
+			"photo":    Hash(p.Local(p.Config["avatar"])),
+			"product":  prod,
+			"config":   p.ImageConfig(),
+			"prompt":   prompt,
+		}))
+	}
+	return fps
 }
 func (p *Project) voiceoverVideoFingerprint(shot M) string {
 	id := Str(shot["id"])
@@ -851,8 +886,39 @@ func (p *Project) Fingerprint(shot M, stage string) string {
 	return p.videoFingerprintWithImageFP(shot, p.imageFingerprint(shot))
 }
 
+// FingerprintMatches reports whether a saved stage fingerprint matches either the current
+// prompt-decoupled fingerprint or a preserved legacy prompt fingerprint.
 func (p *Project) FingerprintMatches(shot M, stage, saved string) bool {
-	return saved != "" && saved == p.Fingerprint(shot, stage)
+	if saved == "" {
+		return false
+	}
+	if saved == p.Fingerprint(shot, stage) {
+		return true
+	}
+	if p.IsVoiceoverBroll() {
+		return false
+	}
+	switch stage {
+	case "image":
+		for _, fp := range p.legacyImageFingerprints(shot) {
+			if saved == fp {
+				return true
+			}
+		}
+	case "video":
+		for _, imgFP := range p.legacyImageFingerprints(shot) {
+			if saved == p.videoFingerprintWithImageFP(shot, imgFP) {
+				return true
+			}
+		}
+	case "export":
+		for _, imgFP := range p.legacyImageFingerprints(shot) {
+			if saved == p.exportFingerprintWithVideoFP(shot, p.videoFingerprintWithImageFP(shot, imgFP)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (p *Project) Require(shot M, stage string, approved bool) (M, error) {
 	r := p.Record(Str(shot["id"]), stage)
@@ -984,7 +1050,67 @@ func (s *Store) IsManagedProject(id string) bool {
 	return false
 }
 
-// DeleteProject unregisters a project from registry.json and deletes managed disk files only when deleteFiles is true.
+func (s *Store) tombstonesPath() string {
+	return filepath.Join(s.Dir, "deleted-projects.json")
+}
+
+func (s *Store) loadDeletedTombstones() []ProjectRef {
+	p := s.tombstonesPath()
+	if !Exists(p) {
+		return nil
+	}
+	var refs []ProjectRef
+	if err := Read(p, &refs); err != nil {
+		return nil
+	}
+	return refs
+}
+
+func (s *Store) recordDeletedTombstone(ref ProjectRef) error {
+	cleanRoot := filepath.Clean(ref.Root)
+	list := s.loadDeletedTombstones()
+	for _, item := range list {
+		if item.ID == ref.ID && filepath.Clean(item.Root) == cleanRoot {
+			return nil
+		}
+	}
+	list = append(list, ProjectRef{ID: ref.ID, Root: cleanRoot, Name: ref.Name})
+	return Write(s.tombstonesPath(), list)
+}
+
+func (s *Store) clearDeletedTombstones(restored []ProjectRef) {
+	p := s.tombstonesPath()
+	if len(restored) == 0 || !Exists(p) {
+		return
+	}
+	list := s.loadDeletedTombstones()
+	if len(list) == 0 {
+		return
+	}
+	byID := map[string]bool{}
+	byRoot := map[string]bool{}
+	for _, r := range restored {
+		if r.ID != "" {
+			byID[r.ID] = true
+		}
+		if strings.TrimSpace(r.Root) != "" {
+			byRoot[filepath.Clean(r.Root)] = true
+		}
+	}
+	kept := make([]ProjectRef, 0, len(list))
+	for _, item := range list {
+		if byID[item.ID] || byRoot[filepath.Clean(item.Root)] {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if len(kept) != len(list) {
+		_ = Write(p, kept)
+	}
+}
+
+// DeleteProject unregisters a project from registry.json, records a deletion tombstone
+// to prevent legacy merge resurrection, and deletes managed disk files only when deleteFiles is true.
 func (s *Store) DeleteProject(id string, deleteFiles bool) error {
 	s.action.Lock()
 	defer s.action.Unlock()
@@ -1027,6 +1153,9 @@ func (s *Store) DeleteProject(id string, deleteFiles bool) error {
 		s.mu.Lock()
 		s.Refs = prev
 		s.mu.Unlock()
+		return err
+	}
+	if err := s.recordDeletedTombstone(target); err != nil {
 		return err
 	}
 	if deleteFiles && isManagedProjectDir(s.Dir, target.Root) {
@@ -1215,7 +1344,7 @@ func (s *Store) ApplyCandidateToShot(projectID, shotID, candidateID string) erro
 	}
 	cand := cands[idx]
 
-	for _, k := range []string{"title", "t", "spoken_text", "hook_type", "hook", "body", "cta", "observed_facts", "motion", "visual_action", "estimated_seconds", "sound_design"} {
+	for _, k := range []string{"title", "t", "spoken_text", "hook_type", "angle", "hook", "body", "cta", "observed_facts", "motion", "visual_action", "estimated_seconds", "sound_design"} {
 		if v, ok := cand[k]; ok && v != nil && Str(v) != "" {
 			shot[k] = v
 		} else {

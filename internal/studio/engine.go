@@ -83,6 +83,9 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 					continue
 				}
 				ht := strings.TrimSpace(Str(sh["hook_type"]))
+				if ht == "" {
+					ht = strings.TrimSpace(Str(sh["angle"]))
+				}
 				if ht != "" {
 					usedHooks = append(usedHooks, ht)
 				}
@@ -875,6 +878,14 @@ func ParseDraftsForMode(raw string, count int, mode string) ([]M, error) {
 			if Str(d["scene"]) == "" {
 				d["scene"] = "人物正面半身，商品在身旁，固定机位"
 			}
+		}
+
+		hookType := strings.TrimSpace(Str(d["hook_type"]))
+		angle := strings.TrimSpace(Str(d["angle"]))
+		if hookType == "" && angle != "" {
+			d["hook_type"] = angle
+		} else if angle == "" && hookType != "" {
+			d["angle"] = hookType
 		}
 
 		if Num(d["estimated_seconds"]) <= 0 {
