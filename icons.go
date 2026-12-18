@@ -7,6 +7,8 @@ func parseSVG(d string) *ui.SVG {
 }
 
 var (
+	iconSun      = parseSVG(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>`)
+	iconMoon     = parseSVG(`<path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/>`)
 	iconStudio   = parseSVG(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4l3 5m3-5 3 5M8 9v11"/>`)
 	iconShield   = parseSVG(`<path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.7 11.8 2.2 2.2 4.8-5"/>`)
 	iconExpand   = parseSVG(`<path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/>`)

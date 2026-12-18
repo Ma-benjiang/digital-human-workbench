@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Digital Human Workbench
-description: A native Chinese-language video editor with charcoal surfaces, a lavender action color and a persistent media preview.
+description: A native Chinese-language video editor with light and dark modes, violet accents and a persistent media preview.
 colors:
   canvas: "#111116"
   rail: "#16161C"
@@ -27,7 +27,13 @@ colors:
 
 # Digital Human Workbench
 
-The editor adapts Linear’s dark surface hierarchy and lavender accent to a native video workflow. Keep the lightest content in the footage, the script and the action the user can take next. [Source design by VoltAgent](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/linear.app/DESIGN.md)
+The editor adapts Linear’s surface hierarchy to a native video workflow. Give the footage, script and next action visual priority. [Source design by VoltAgent](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/linear.app/DESIGN.md)
+
+## Appearance
+
+The header offers a sun for light mode and a moon for dark mode. Tab focuses the selected option. The arrow keys change it. Workbench starts in dark mode on first use and remembers the choice on this device across projects and launches. The window background and native controls follow the selected mode.
+
+The tokens above describe dark mode. Light mode uses a cool gray canvas (#F5F5F9), near-white rails (#FCFCFE), white panels, soft gray insets (#F2F2F8), dark ink (#1D1D2B) and muted text (#56576B). Violet action fills (#5C4BD6) carry white text. Primary text contrast is 6.12∶1 at rest, 7.49∶1 on hover and 9.13∶1 when pressed. Strong input borders (#828397) provide 3.34∶1 against insets. Use the palette’s paired foregrounds and backgrounds for statuses in each mode.
 
 ## Layout
 
@@ -40,7 +46,7 @@ The editor adapts Linear’s dark surface hierarchy and lavender accent to a nat
 
 Use the platform system sans with Chinese fallback and system text scaling. Body and action text use 14 points, secondary copy 13, compact status text 12, section headings 18 and page titles 24–32. Use weight 500 for actions and 600 for headings. Use tabular numerals for playback time. Keep images proportional throughout review.
 
-Use the primary fill for the next action, accent text on selected surfaces and a separate ring for keyboard focus. Dark indigo text on the primary fill provides 8.70∶1 contrast at rest, 10.47∶1 on hover and 7.49∶1 when pressed. Input borders have 3.55∶1 contrast against inset surfaces. Keep button dimensions stable when availability changes. Pair every status color with text or an icon. Use 24-unit line icons with a 1.8-unit rounded stroke, rendered at 16–19 points next to text. Give icon-only buttons a name, tooltip and at least a 32-point target.
+Use the primary fill for the next action, accent text on selected surfaces and a separate ring for keyboard focus. In dark mode, dark indigo text on the primary fill provides 8.70∶1 contrast at rest, 10.47∶1 on hover and 7.49∶1 when pressed. Input borders have 3.55∶1 contrast against inset surfaces. Keep button dimensions stable when availability changes. Pair every status color with text or an icon. Use 24-unit line icons with a 1.8-unit rounded stroke, rendered at 16–19 points next to text. Give icon-only buttons a name, tooltip and at least a 32-point target.
 
 Use the violet waveform and play mark from [resources/icon.png](resources/icon.png) for the application icon and header. The header pairs the mark with the product name.
 
@@ -52,4 +58,4 @@ Use the violet waveform and play mark from [resources/icon.png](resources/icon.p
 - Name the action and provider before submission. Return a task to its project, video and affected step. Offer recovery in place when the original result is uncertain. Keep entered text through recovery.
 - Announce status changes, expose the current page and step, and support keyboard save with Command-S or Control-S. High contrast strengthens text and focus outlines. Standard control feedback uses a 110 ms color transition. Reduced motion uses immediate changes and a static progress indicator.
 
-The runtime palette and shared controls live in [theme.go](theme.go). Review changes with both project formats, long Chinese labels, keyboard focus, 200% text, reduced motion and the minimum window size.
+The runtime palette and shared controls live in [theme.go](theme.go). Review changes in both modes with both project formats, long Chinese labels, keyboard focus, 200% text, reduced motion and the minimum window size.

@@ -43,6 +43,7 @@ If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGE
 | | |
 | --- | --- |
 | **Local desktop app** | macOS (Apple silicon / Intel) and Windows x64. The UI is native [MyGo](https://github.com/egoist/mygo). Generation calls provider HTTP APIs directly. |
+| **Light and dark modes** | Choose the sun or moon in the upper right. Workbench remembers your choice on this device. |
 | **Three providers, one key each** | Alibaba Model Studio, MiniMax, and Volcengine. Each key is stored in the macOS Keychain or Windows Credential Manager. Project files never contain a plaintext key. |
 | **Review each step** | Edit the script, check each scene, listen to the voice and review the video before export. |
 | **Resume after a restart** | The cloud task ID is saved as soon as it exists. After the app closes, a known task is only queried and downloaded. It is not created again. If a submit result is uncertain, the step stays locked so it cannot be billed twice. |

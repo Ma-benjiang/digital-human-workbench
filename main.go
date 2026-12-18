@@ -31,6 +31,7 @@ var talkingHeadExample []byte
 var voiceoverExample []byte
 
 type app struct {
+	appearance                             mygo.ThemeSource
 	win                                    *mygo.Window
 	store                                  *studio.Store
 	engine                                 *studio.Engine
@@ -96,6 +97,9 @@ func newApp(s *studio.Store, cache string) *app {
 	}
 	a.config, _ = s.Defaults()
 	a.message = strings.Join(s.Warnings, "；")
+	if err := studio.Read(filepath.Join(s.Dir, "appearance.json"), &a.appearance); err != nil || a.appearance != mygo.ThemeLight {
+		a.appearance = mygo.ThemeDark
+	}
 	var settings struct{ Path string }
 	if studio.Read(filepath.Join(s.Dir, "ffmpeg.json"), &settings) == nil {
 		a.ff.Configured = settings.Path
@@ -1329,9 +1333,9 @@ func main() {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("升级前自动备份失败：%v", err))
 		}
 		a := newApp(s, filepath.Join(cache, "ffmpeg"))
-		mygo.Theme.SetSource(mygo.ThemeDark)
+		mygo.Theme.SetSource(a.appearance)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title: "数字人口播工作台", StateKey: "main", BackgroundColor: canvasHex,
+			Title: "数字人口播工作台", StateKey: "main", BackgroundColor: windowBackground,
 			Width: 1440, Height: 960, MinWidth: 1120, MinHeight: 720,
 			Content: ui.View(a.view),
 		})

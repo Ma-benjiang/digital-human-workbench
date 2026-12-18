@@ -121,17 +121,18 @@ func compactSteps(c *ui.Context) bool {
 }
 
 func (a *app) stepButtons(c *ui.Context, steps, short []string, done [4]bool, compact bool) {
+	colors := palette(c)
 	for i, title := range steps {
 		active := a.step == i
 		label := title
 		if compact {
 			label = short[i]
 		}
-		bg, fg := colorCanvas, textMuted(c)
+		bg, fg := colors.canvas, textMuted(c)
 		b := ui.ButtonBase(c.Key(fmt.Sprintf("step-%d", i))).Label(title).Basis(0).Grow(1).MinWidth(0).Padding(11, 2, 14, 2).Gap(8).Radius(6).OnClick(func() { a.goToStep(i) })
 		if active {
 			b.Current(ui.CurrentStep)
-			fg = colorAccent
+			fg = colors.accent
 		}
 		if done[i] {
 			b.Description("已完成")
@@ -139,22 +140,22 @@ func (a *app) stepButtons(c *ui.Context, steps, short []string, done [4]bool, co
 		if compact && c.Preferences().TextScale > 1.45 {
 			b.Column().Gap(3)
 		}
-		controlFace(b, bg, colorCard)
+		controlFace(c, b, bg, colors.card)
 		b.Children(func() {
 			underline := hairline(c)
 			if active {
-				underline = colorAccent
+				underline = colors.accent
 			}
 			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Radius(1).Background(underline)
 			size := px(c, 22)
 			mark := ui.Box(c).Size(size, size).Radius(size / 2).Center().Shrink(0)
 			switch {
 			case done[i]:
-				mark.Background(colorSuccessSoft).Children(func() { ui.Icon(c, iconCheck).FontSize(px(c, 15)).TextColor(colorSuccess) })
+				mark.Background(colors.successSoft).Children(func() { ui.Icon(c, iconCheck).FontSize(px(c, 15)).TextColor(colors.success) })
 			case active:
-				mark.Background(colorPrimary).Children(func() { ui.Text(c, fmt.Sprint(i+1)).FontSize(px(c, 13)).FontWeight(600).TextColor(colorOnAccent) })
+				mark.Background(colors.primary).Children(func() { ui.Text(c, fmt.Sprint(i+1)).FontSize(px(c, 13)).FontWeight(600).TextColor(colors.onAccent) })
 			default:
-				mark.Background(colorSubCard).Children(func() { ui.Text(c, fmt.Sprint(i+1)).FontSize(px(c, 13)).FontWeight(500).TextColor(fg) })
+				mark.Background(colors.subCard).Children(func() { ui.Text(c, fmt.Sprint(i+1)).FontSize(px(c, 13)).FontWeight(500).TextColor(fg) })
 			}
 			ui.Text(c, label).FontSize(px(c, 14)).FontWeight(500).TextColor(fg).SingleLine()
 		})
@@ -279,6 +280,7 @@ func (a *app) currentVoiceID() string {
 }
 
 func (a *app) voiceReferenceBox(c *ui.Context) {
+	colors := palette(c)
 	vp := studio.Str(a.config["voice_provider"])
 	path := a.project.Local(a.config["voice_reference"])
 	hasFile := studio.Exists(path)
@@ -287,7 +289,7 @@ func (a *app) voiceReferenceBox(c *ui.Context) {
 	a.revealJobStage(box, "enroll")
 	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Icon(c, iconSound).FontSize(px(c, 18)).TextColor(colorAccent)
+			ui.Icon(c, iconSound).FontSize(px(c, 18)).TextColor(colors.accent)
 			ui.Text(c, "参考录音").FontWeight(500)
 			if voice != "" {
 				statusPill(c, providers.VendorLabel(vp)+"音色", "success")
@@ -344,6 +346,7 @@ func (a *app) enrollmentAction(c *ui.Context) {
 }
 
 func (a *app) pictureInput(c *ui.Context, kind, name, guidance string) {
+	colors := palette(c)
 	path := a.project.Local(a.config[kind])
 	pick := "上传" + name
 	bm := a.fileThumb(path)
@@ -362,7 +365,7 @@ func (a *app) pictureInput(c *ui.Context, kind, name, guidance string) {
 		guidance = "图片缺失或无法读取，请选择其他文件。"
 	}
 	b := ui.ButtonBase(c.Key("asset-" + kind)).FillWidth().Label(pick).Description(guidance).Gap(14).Padding(14).Radius(10).Disabled(a.busy()).OnClick(func() { a.chooseAsset(kind) })
-	controlFace(b, colorSubCard, colorHover)
+	controlFace(c, b, colors.subCard, colors.hover)
 	if path != "" {
 		b.Tooltip(path)
 	}
@@ -377,10 +380,10 @@ func (a *app) pictureInput(c *ui.Context, kind, name, guidance string) {
 			if kind == "avatar" {
 				icon = iconUser
 			}
-			ui.Box(c).Size(50, 50).Radius(13).Background(colorAccentSoft).Center().Children(func() { ui.Icon(c, icon).FontSize(24).TextColor(colorAccent) })
+			ui.Box(c).Size(50, 50).Radius(13).Background(colors.accentSoft).Center().Children(func() { ui.Icon(c, icon).FontSize(24).TextColor(colors.accent) })
 		}
 		ui.Column(c).Basis(0).MinWidth(0).Grow(1).Gap(5).Children(func() {
-			ui.Text(c, pick).FontWeight(500).FontSize(px(c, 15)).TextColor(colorText)
+			ui.Text(c, pick).FontWeight(500).FontSize(px(c, 15)).TextColor(colors.text)
 			ui.Text(c, guidance).FontSize(px(c, 13)).TextColor(textMuted(c)).LineHeight(1.45).MaxLines(3)
 		})
 		ui.Icon(c, iconUpload).FontSize(px(c, 19)).TextColor(textMuted(c))
@@ -443,6 +446,7 @@ func (a *app) stepNavigation(c *ui.Context, next string) {
 }
 
 func (a *app) stepScriptAndScene(c *ui.Context) {
+	colors := palette(c)
 	if a.shot != nil {
 		a.scriptEditor(c)
 	}
@@ -497,10 +501,10 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 			(a.jobs[len(a.jobs)-1].Status == "queued" || a.jobs[len(a.jobs)-1].Status == "running")
 		if textRunning {
 			ui.Row(c.Key("text-running")).FillWidth().Padding(10).Gap(8).Radius(10).
-				Background(colorAccentSoft).Border(1, colorAccentBorder).AlignItems(ui.Center).Children(func() {
+				Background(colors.accentSoft).Border(1, colors.accentBorder).AlignItems(ui.Center).Children(func() {
 				busyMark(c, 14, "正在生成文案")
 				ui.Text(c, "正在调用 "+providers.VendorLabel(studio.Str(a.config["text_provider"]))+" 生成候选文案，请稍候…").
-					FontSize(px(c, 12)).FontWeight(600).TextColor(colorAccent).Grow(1)
+					FontSize(px(c, 12)).FontWeight(600).TextColor(colors.accent).Grow(1)
 			})
 		} else {
 			textMsg := studio.Str(textRec["message"])
@@ -513,12 +517,12 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 					errText = "上次生成候选文案未完成，请检查网络或服务商配置"
 				}
 				ui.Row(c.Key("text-error")).FillWidth().Padding(10).Gap(10).Radius(10).
-					Background(colorDangerSoft).Border(1, colorDanger).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconAlert).FontSize(px(c, 16)).TextColor(colorDanger)
+					Background(colors.dangerSoft).Border(1, colors.danger).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconAlert).FontSize(px(c, 16)).TextColor(colors.danger)
 					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, "生成候选文案未完成："+errText).FontSize(px(c, 12)).FontWeight(600).TextColor(colorDanger)
+						ui.Text(c, "生成候选文案未完成："+errText).FontSize(px(c, 12)).FontWeight(600).TextColor(colors.danger)
 						if locked {
-							ui.Text(c, "请在服务商后台核实提交结果，避免重复计费。").TextColor(colorWarning)
+							ui.Text(c, "请在服务商后台核实提交结果，避免重复计费。").TextColor(colors.warning)
 							ui.Button(c, "核实文案任务后解锁").Disabled(a.busy()).OnClick(func() { a.unlockProject("text") })
 						} else if configured {
 							ui.Text(c, "可直接点击上方「生成候选文案」重试").FontSize(px(c, 13)).TextColor(textMuted(c))
@@ -530,7 +534,7 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 		if len(a.candidates) > 0 {
 			ui.Column(c.Key("candidate-pool")).FillWidth().Gap(12).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().FillWidth().Children(func() {
-					ui.Text(c, fmt.Sprintf("%d 条候选文案", len(a.candidates))).FontSize(px(c, 13)).Bold().TextColor(colorAccent).Grow(1)
+					ui.Text(c, fmt.Sprintf("%d 条候选文案", len(a.candidates))).FontSize(px(c, 13)).Bold().TextColor(colors.accent).Grow(1)
 					ui.Button(c, "清空候选").Padding(4, 10).Disabled(a.busy()).OnClick(a.clearCandidates)
 				})
 				for i, cand := range a.candidates {
@@ -590,6 +594,7 @@ func (a *app) stepScriptAndScene(c *ui.Context) {
 }
 
 func (a *app) scriptEditor(c *ui.Context) {
+	colors := palette(c)
 	broll := a.isBroll()
 	card(c).Children(func() {
 		scriptTitle := "口播台词"
@@ -607,10 +612,10 @@ func (a *app) scriptEditor(c *ui.Context) {
 			note := fmt.Sprintf("%d 字 · 预计 %.1f 秒", chars, est)
 			fg := textMuted(c)
 			if est > a.project.MaxAudioSeconds() {
-				fg = colorWarning
+				fg = colors.warning
 				note += fmt.Sprintf(" · 超过 %.0f 秒上限，建议精简", a.project.MaxAudioSeconds())
 			} else if est < 2 {
-				fg = colorWarning
+				fg = colors.warning
 				note += " · 建议补充到 2 秒以上"
 			}
 			ui.Text(c, note).FontSize(px(c, 13)).TextColor(fg)
@@ -691,6 +696,7 @@ func (a *app) stepTalkingHeadSceneCard(c *ui.Context) {
 }
 
 func (a *app) stepBrollSceneEditor(c *ui.Context) {
+	colors := palette(c)
 	sb := a.ensureShotStoryboard()
 	modelReady := studio.Exists(a.project.Local(a.config["avatar"]))
 	card(c).Children(func() {
@@ -727,22 +733,22 @@ func (a *app) stepBrollSceneEditor(c *ui.Context) {
 				status := a.statuses[a.shotID][stage]
 				approved := status == "ready" && studio.Bool(studio.Obj(a.project.Record(a.shotID, stage)["review"])["accepted"])
 				b := ui.ButtonBase(c.Key("slot-tab-"+stage)).Label(label).Padding(8, 10).Gap(5).Radius(8).OnClick(func() { a.openPreview(stage) })
-				bg, fg := colorSubCard, textMuted(c)
+				bg, fg := colors.subCard, textMuted(c)
 				if a.storyboardSlot == i {
 					b.Current(ui.CurrentItem)
-					fg = colorAccent
+					fg = colors.accent
 				}
 				info := statusName(status)
 				if approved {
 					info = "已确认"
 				}
 				b.Description(info)
-				controlFace(b, bg, colorHover)
+				controlFace(c, b, bg, colors.hover)
 				b.Children(func() {
 					if approved {
-						ui.Icon(c, iconCheck).FontSize(px(c, 14)).TextColor(colorSuccess)
+						ui.Icon(c, iconCheck).FontSize(px(c, 14)).TextColor(colors.success)
 					} else if stageLocked(status) {
-						ui.Icon(c, iconAlert).FontSize(px(c, 14)).TextColor(colorWarning)
+						ui.Icon(c, iconAlert).FontSize(px(c, 14)).TextColor(colors.warning)
 					}
 					ui.Text(c, label).FontSize(px(c, 13)).FontWeight(500).TextColor(fg).MaxLines(2)
 				})
@@ -766,7 +772,7 @@ func (a *app) stepBrollSceneEditor(c *ui.Context) {
 
 			if modelReady || studio.Bool(slot["use_model"]) {
 				useModel := studio.Bool(slot["use_model"])
-				ui.Row(c).Padding(8, 10).Gap(10).Radius(8).Background(colorCard).Border(1, hairline(c)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Padding(8, 10).Gap(10).Radius(8).Background(colors.card).Border(1, hairline(c)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "用于试戴或手部展示，模特不说话").FontSize(px(c, 13)).Grow(1)
 					if ui.Switch(c.Key("use-model-"+stageKey), &useModel).Label("启用模特展示").Disabled(a.busy()).Changed() {
 						slot["use_model"] = useModel
@@ -804,6 +810,7 @@ func (a *app) stepBrollSceneEditor(c *ui.Context) {
 }
 
 func (a *app) stepVoiceAndVideo(c *ui.Context) {
+	colors := palette(c)
 	if a.shot == nil {
 		return
 	}
@@ -886,10 +893,10 @@ func (a *app) stepVoiceAndVideo(c *ui.Context) {
 			})
 			if providers.IsAliyunS2V(vp, vModel) {
 				ui.Column(c.Key("s2v-broll-warn")).FillWidth().Padding(12).Gap(8).Radius(10).
-					Background(colorDangerSoft).Border(1, colorDanger).Children(func() {
+					Background(colors.dangerSoft).Border(1, colors.danger).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconAlert).FontSize(px(c, 16)).TextColor(colorDanger)
-						ui.Text(c, "wan2.2-s2v 不支持不出镜多图旁白带货。请选择多图模型。").FontSize(px(c, 12)).FontWeight(600).TextColor(colorDanger).Grow(1)
+						ui.Icon(c, iconAlert).FontSize(px(c, 16)).TextColor(colors.danger)
+						ui.Text(c, "wan2.2-s2v 不支持不出镜多图旁白带货。请选择多图模型。").FontSize(px(c, 12)).FontWeight(600).TextColor(colors.danger).Grow(1)
 					})
 					ui.Row(c).Gap(8).Wrap().Children(func() {
 						ui.Button(c, "切换 MiniMax H3-Lite").Disabled(a.busy()).OnClick(func() {
@@ -1070,6 +1077,7 @@ func stageLocked(status string) bool {
 }
 
 func (a *app) stageActionStrip(c *ui.Context, stage, genLabel string) {
+	colors := palette(c)
 	r := a.project.Record(a.shotID, stage)
 	status := a.statuses[a.shotID][stage]
 	accepted := studio.Bool(studio.Obj(r["review"])["accepted"])
@@ -1142,7 +1150,7 @@ func (a *app) stageActionStrip(c *ui.Context, stage, genLabel string) {
 			ui.Text(c, "请在右侧预览并确认。").FontSize(px(c, 13)).TextColor(textMuted(c))
 		}
 		if status == "uncertain" || (status == "submitting" && !a.store.Busy()) {
-			ui.Text(c, "由于网络超时或中断，请先到服务商后台确认是否已经建单，不要直接重提：").FontSize(px(c, 13)).TextColor(colorWarning)
+			ui.Text(c, "由于网络超时或中断，请先到服务商后台确认是否已经建单，不要直接重提：").FontSize(px(c, 13)).TextColor(colors.warning)
 			ui.TextInput(c, a.taskIDPtr(stage)).Label("原任务 ID").Placeholder("如果后台已建单，复制任务 ID 贴到这里").FillWidth().Disabled(a.busy())
 			ui.Row(c).Gap(8).Wrap().Children(func() {
 				ui.Button(c, "关联原任务").Disabled(a.busy() || strings.TrimSpace(*a.taskIDPtr(stage)) == "").OnClick(func() {

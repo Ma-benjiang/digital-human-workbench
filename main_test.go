@@ -218,6 +218,56 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	saveShot(t, tt, "tasks")
 }
 
+func TestAppearancePreservesDraftAndPersistsAcrossLaunches(t *testing.T) {
+	s, err := studio.New(t.TempDir(), testVault{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := s.Create("外观切换")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(s, t.TempDir())
+	defer a.cancel()
+	tt := ui.NewTesterWith(a.view, 1120, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, HighContrast: true, ReduceMotion: true}})
+	tt.UseScreenReader()
+	assertChoice := func(label string) {
+		t.Helper()
+		for _, mode := range []string{"浅色模式", "深色模式"} {
+			item, ok := tt.AccessByRole(ui.RoleRadio, mode)
+			if !ok || item.Checked != (mode == label) || item.Bounds.W < 32 || item.Bounds.H < 32 {
+				t.Fatalf("expected %s selected, got %+v", label, item)
+			}
+		}
+	}
+	assertChoice("深色模式")
+	for _, label := range []string{"写文案与选场景", "台词内容"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const draft = "这是一段还没保存的台词。"
+	tt.Type(draft)
+	if err := tt.Click("浅色模式"); err != nil {
+		t.Fatal(err)
+	}
+	assertChoice("浅色模式")
+	if !a.dirty || a.shot["t"] != draft || !tt.HasText("口播台词") {
+		t.Fatal("appearance change lost the current draft or editor step")
+	}
+	saveShot(t, tt, "light-draft")
+	reopened := newApp(s, t.TempDir())
+	defer reopened.cancel()
+	if reopened.projectID != ref.ID || reopened.shot["t"] == draft || reopened.appearance != "light" {
+		t.Fatal("only the appearance preference should persist across relaunch")
+	}
+	tt.Key(0, ui.KeyRight)
+	assertChoice("深色模式")
+	if !a.dirty || a.shot["t"] != draft {
+		t.Fatal("keyboard appearance change lost draft")
+	}
+}
+
 func TestLargeTextAndHighContrastStillUsable(t *testing.T) {
 	s, e := studio.New(t.TempDir(), testVault{})
 	if e != nil {

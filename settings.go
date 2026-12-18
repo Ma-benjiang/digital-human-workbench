@@ -35,11 +35,12 @@ func filterModelOptions(options []string, query string) []string {
 }
 
 func (a *app) modelComboField(c *ui.Context, m studio.M, key, label, vendor, stage string) {
+	colors := palette(c)
 	v := studio.Str(m[key])
 	options := a.store.ModelOptions(a.modelCache, vendor, stage, v, a.showAllModels)
 	ui.Field(c.Key("model-"+a.projectID+"-"+vendor+"-"+stage), label, func() {
 		cb := ui.ComboboxBase(c, &v)
-		cb.Input.FillWidth().Padding(9, 12).Radius(9).Background(colorRail).Border(1, inputEdge(c)).
+		cb.Input.FillWidth().Padding(9, 12).Radius(9).Background(colors.rail).Border(1, inputEdge(c)).
 			Placeholder("点此选择或直接输入模型名").Label(label).Disabled(a.busy())
 		if cb.Input.Changed() {
 			m[key] = v
@@ -50,13 +51,13 @@ func (a *app) modelComboField(c *ui.Context, m studio.M, key, label, vendor, sta
 			shown = filterModelOptions(options, v)
 		}
 		cb.Popup(func(panel ui.Element) {
-			panel.Padding(4).Radius(10).Background(colorCard).Border(1, hairline(c)).
+			panel.Padding(4).Radius(10).Background(colors.card).Border(1, hairline(c)).
 				Shadow(0, 6, 20, 0, ui.RGBA(15, 23, 42, 0.14))
 			ui.Scroll(c).MaxHeight(240).FillWidth().Children(func() {
 				for _, opt := range shown {
 					item := cb.Item(opt).FillWidth().Padding(7, 10).Radius(8)
 					if item.Highlighted() {
-						item.Background(colorAccentSoft).TextColor(colorAccent)
+						item.Background(colors.accentSoft).TextColor(colors.accent)
 					}
 					item.Children(func() {
 						ui.Text(c, opt).FontSize(px(c, 13)).SingleLine().Ellipsis("…")
@@ -139,6 +140,7 @@ func (a *app) applyBundlePreset(name string) {
 }
 
 func (a *app) settings(c *ui.Context) {
+	colors := palette(c)
 	ui.Scroll(c.Key("settings-view")).Grow(1).FillHeight().Padding(28, 32).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Role(ui.RoleMain).FillWidth().MaxWidth(990).Gap(20).Children(func() {
 			ui.Column(c).Gap(7).Children(func() {
@@ -182,7 +184,7 @@ func (a *app) settings(c *ui.Context) {
 								}
 							}
 							if len(uses) > 0 {
-								ui.Text(c, strings.Join(uses, " · ")).FontSize(px(c, 13)).TextColor(colorAccent)
+								ui.Text(c, strings.Join(uses, " · ")).FontSize(px(c, 13)).TextColor(colors.accent)
 							}
 						})
 						row := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
@@ -195,7 +197,7 @@ func (a *app) settings(c *ui.Context) {
 							if configured {
 								placeholder = "已保存，粘贴新密钥可替换"
 							}
-							field := ui.TextInput(c, &value).Password().Padding(10, 12).Radius(9).Border(1, inputEdge(c)).Background(colorRail).Placeholder(placeholder).Label(studio.KeyLabels[i] + " API Key").Disabled(a.busy() || loading)
+							field := ui.TextInput(c, &value).Password().Padding(10, 12).Radius(9).Border(1, inputEdge(c)).Background(colors.rail).Placeholder(placeholder).Label(studio.KeyLabels[i] + " API Key").Disabled(a.busy() || loading)
 							if c.Preferences().TextScale <= 1.4 {
 								field.Grow(1)
 							} else {
@@ -317,14 +319,14 @@ func (a *app) settings(c *ui.Context) {
 						return
 					}
 					if a.enrolledVoice != "" && a.project.Config["voice_provider"] == vp {
-						ui.Text(c, "项目音色 · "+a.enrolledVoice).TextColor(colorSuccess).FontSize(px(c, 13))
+						ui.Text(c, "项目音色 · "+a.enrolledVoice).TextColor(colors.success).FontSize(px(c, 13))
 					}
 					r := a.project.StageRecord("project", "enroll")
 					switch r["status"] {
 					case "pending", "download_failed":
 						ui.Button(c, "恢复音色查询").Disabled(a.busy()).OnClick(func() { a.generate("enroll", false, true) })
 					case "uncertain", "submitting":
-						ui.Text(c, "请先到服务商后台核实。已创建音色时，填写原音色 ID 进行关联。").FontSize(px(c, 13)).TextColor(colorWarning)
+						ui.Text(c, "请先到服务商后台核实。已创建音色时，填写原音色 ID 进行关联。").FontSize(px(c, 13)).TextColor(colors.warning)
 						id := a.taskIDPtr("enroll")
 						ui.TextInput(c, id).Placeholder("原音色 ID").Label("原音色 ID").Disabled(a.busy()).FillWidth()
 						ui.Row(c).Gap(8).Wrap().Children(func() {
@@ -396,7 +398,7 @@ func (a *app) settings(c *ui.Context) {
 				})
 				if providers.IsAliyunS2V(vdp, curModel) {
 					if a.isBroll() {
-						ui.Text(c, "分镜视频需要多图模型，请选 Wan 3.0、MiniMax H3 或 Seedance。").TextColor(colorWarning)
+						ui.Text(c, "分镜视频需要多图模型，请选 Wan 3.0、MiniMax H3 或 Seedance。").TextColor(colors.warning)
 					} else {
 						ui.Text(c, "口型由 2–20 秒配音驱动，画幅跟随场景图。").TextColor(textMuted(c))
 					}
@@ -518,6 +520,7 @@ func (a *app) revealJobStage(el ui.Element, stage string) {
 }
 
 func (a *app) taskView(c *ui.Context) {
+	colors := palette(c)
 	projects := make(map[string]string, len(a.refs))
 	for _, ref := range a.refs {
 		projects[ref.ID] = ref.Name
@@ -528,7 +531,7 @@ func (a *app) taskView(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(6).Children(func() {
 					ui.Text(c, "任务记录").Role(ui.RoleHeading).Level(1).FontSize(px(c, 28)).FontWeight(600).LineHeight(1.15)
 					if a.store.Busy() {
-						ui.Text(c, "暂停只停止本机等待，云端任务可能仍在进行并计费。").TextColor(colorWarning)
+						ui.Text(c, "暂停只停止本机等待，云端任务可能仍在进行并计费。").TextColor(colors.warning)
 					}
 				})
 				if a.store.Busy() && !a.working {
@@ -572,7 +575,7 @@ func (a *app) taskView(c *ui.Context) {
 			}
 			if len(a.jobs) == 0 {
 				ui.Column(c).FillWidth().Center().Padding(60, 32).Gap(14).Children(func() {
-					ui.Box(c).Size(66, 66).Radius(21).Center().Background(colorAccentSoft).Children(func() { ui.Icon(c, iconHistory).FontSize(30).TextColor(colorAccent) })
+					ui.Box(c).Size(66, 66).Radius(21).Center().Background(colors.accentSoft).Children(func() { ui.Icon(c, iconHistory).FontSize(30).TextColor(colors.accent) })
 					ui.Text(c, "还没有任务记录").FontSize(px(c, 19)).Bold()
 					ui.Text(c, "开始生成后，可在这里查看进度、恢复中断的任务。").TextAlign(ui.Center).LineHeight(1.5).FontSize(px(c, 14)).TextColor(textMuted(c))
 					iconButton(c, iconStudio, "前往创作", true, false, func() { a.switchTab("开始创作") }).MarginTop(6)
