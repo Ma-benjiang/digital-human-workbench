@@ -33,7 +33,7 @@ func (s *Store) Remaining(j Job) ([]string, error) {
 			continue
 		}
 		r := p.StageRecord(id, j.Stage)
-		if j.Stage != "text" && contains([]string{"pending", "download_failed", "submitting", "uncertain"}, Str(r["status"])) {
+		if contains([]string{"pending", "download_failed", "submitting", "uncertain"}, Str(r["status"])) {
 			return nil, errors.New("请先在产物卡中恢复或确认原云端任务，再继续剩余条目")
 		}
 		if j.Stage == "text" || j.Stage == "enroll" {

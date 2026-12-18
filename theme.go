@@ -2,57 +2,111 @@ package main
 
 import "github.com/egoist/mygo/ui"
 
+// Palette from DESIGN.md, applied through MyGo's own theme so Button,
+// PrimaryButton, Field and Select keep native hover, press, focus and
+// disabled behavior.
 var (
-	colorCanvas       = ui.Hex("#F3F5FA")
+	colorCanvas       = ui.Hex("#F5F5F7")
 	colorCard         = ui.Hex("#FFFFFF")
-	colorSubCard      = ui.Hex("#F8FAFC")
-	colorBorder       = ui.Hex("#E2E8F0")
-	colorBorderStrong = ui.Hex("#CBD5E1")
-	colorAccent       = ui.Hex("#4F46E5")
-	colorAccentSoft   = ui.Hex("#EEF2FF")
-	colorAccentBorder = ui.Hex("#C7D2FE")
-	colorSuccess      = ui.Hex("#059669")
-	colorSuccessSoft  = ui.Hex("#ECFDF5")
-	colorWarning      = ui.Hex("#D97706")
-	colorWarningSoft  = ui.Hex("#FFFBEB")
-	colorDanger       = ui.Hex("#DC2626")
-	colorDangerSoft   = ui.Hex("#FEF2F2")
-	colorMutedSoft    = ui.Hex("#F1F5F9")
-	colorText         = ui.Hex("#0F172A")
-	colorTextMuted    = ui.Hex("#64748B")
-	colorPreviewBg    = ui.Hex("#111827")
+	colorSubCard      = ui.Hex("#FAFAFC")
+	colorBorderStrong = ui.Hex("#86868B")
+	colorAccent       = ui.Hex("#0066CC")
+	colorAccentHover  = ui.Hex("#0071E3")
+	colorAccentSoft   = ui.Hex("#E8F2FC")
+	colorAccentBorder = ui.Hex("#B3D4F5")
+	colorSuccess      = ui.Hex("#248A3D")
+	colorSuccessSoft  = ui.Hex("#E8F6EC")
+	colorWarning      = ui.Hex("#B25000")
+	colorWarningSoft  = ui.Hex("#FFF4E8")
+	colorDanger       = ui.Hex("#D70015")
+	colorDangerSoft   = ui.Hex("#FFF2F2")
+	colorMutedSoft    = ui.Hex("#F5F5F7")
+	colorText         = ui.Hex("#1D1D1F")
+	colorTextMuted    = ui.Hex("#6E6E73")
+	colorPreviewBg    = ui.Hex("#1D1D1F")
+	colorOnAccent     = ui.RGB(255, 255, 255)
 )
 
 func applyStudioTheme(c *ui.Context) {
 	t := *ui.LightTheme().WithAccent(colorAccent)
 	t.Background = colorCanvas
-	t.Surface = colorSubCard
-	t.SurfaceHover = ui.Hex("#EFF2F7")
-	t.SurfacePressed = ui.Hex("#E2E8F0")
-	t.Border = colorBorder
+	t.Surface = colorCard
+	t.SurfaceHover = ui.Hex("#E8E8ED")
+	t.SurfacePressed = ui.Hex("#D2D2D7")
+	// #86868B is about 3.6:1 on white, so fields, buttons and dividers stay visible.
+	t.Border = colorBorderStrong
 	t.Text = colorText
-	t.TextMuted = colorTextMuted
+	t.TextMuted = textMuted(c)
+	t.Accent = colorAccent
+	t.AccentHover = colorAccentHover
+	t.AccentPressed = ui.Hex("#004F99")
+	t.AccentText = colorOnAccent
+	t.Focus = colorAccent
+	t.Selection = ui.Hex("#B3D7FF")
 	t.Success = colorSuccess
 	t.Warning = colorWarning
 	t.Danger = colorDanger
 	t.InactiveAccent = colorAccent
-	t.Radius = 10
-	t.Spacing = 4
+	t.Inverse = colorPreviewBg
+	t.InverseText = colorOnAccent
+	t.Radius = 8
+	p := c.Preferences()
+	if p.HighContrast {
+		t.Border = colorText
+		t.TextMuted = colorText
+		t.Focus = colorText
+	}
+	if s := p.TextScale; s > 1 {
+		t.FontSize *= s
+	}
 	c.SetTheme(&t)
 }
 
+// px follows the desktop text size. Explicit sizes otherwise ignore it.
+func px(c *ui.Context, n float32) float32 {
+	s := c.Preferences().TextScale
+	if s <= 0 {
+		s = 1
+	}
+	return n * s
+}
+
+// textMuted keeps secondary copy at least 4.5:1, and near the body color when contrast is increased.
+func textMuted(c *ui.Context) ui.Color {
+	if c.Preferences().HighContrast {
+		return ui.Hex("#3A3A3C")
+	}
+	return colorTextMuted
+}
+
+func hairline(c *ui.Context) ui.Color {
+	if c.Preferences().HighContrast {
+		return colorText
+	}
+	// #86868B is about 3.6:1 on white, so a card edge is visible without a heavy stroke.
+	return colorBorderStrong
+}
+
+func busyMark(c *ui.Context, size float32, label string) {
+	d := px(c, size)
+	if c.Preferences().ReduceMotion {
+		ui.Box(c).Size(d, d).Radius(d / 2).Background(colorAccent).Label(label)
+		return
+	}
+	ui.Spinner(c).Size(d, d).Label(label)
+}
+
 func card(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().Padding(18).Gap(12).Radius(14).
-		Background(colorCard).Border(1, colorBorder).
-		Shadow(0, 2, 10, 0, ui.RGBA(15, 23, 42, 0.05))
+	return ui.Column(c).FillWidth().Padding(20).Gap(14).Radius(18).
+		Background(colorCard).Border(1, hairline(c))
 }
 
 func softCard(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(12).
-		Background(colorSubCard).Border(1, colorBorder)
+	return ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(8).
+		Background(colorSubCard).Border(1, hairline(c))
 }
 
-func pillColors(kind string) (bg, fg ui.Color) {
+func pillColors(c *ui.Context, kind string) (bg, fg ui.Color) {
 	switch kind {
 	case "success":
 		return colorSuccessSoft, colorSuccess
@@ -63,103 +117,95 @@ func pillColors(kind string) (bg, fg ui.Color) {
 	case "danger":
 		return colorDangerSoft, colorDanger
 	default:
-		return colorMutedSoft, colorTextMuted
+		return colorMutedSoft, textMuted(c)
 	}
 }
 
 func statusPill(c *ui.Context, text, kind string) {
-	bg, fg := pillColors(kind)
-	ui.Row(c).Padding(3, 10).Radius(999).Background(bg).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+	bg, fg := pillColors(c, kind)
+	ui.Row(c).Padding(2, 8).Radius(999).Background(bg).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, text).FontSize(px(c, 12)).FontWeight(600).TextColor(fg).SingleLine()
 	})
 }
 
 func sectionHeader(c *ui.Context, icon *ui.SVG, title, subtitle string) {
 	ui.Row(c).Gap(10).AlignItems(ui.Center).FillWidth().Children(func() {
-		ui.Box(c).Size(34, 34).Radius(10).Background(colorAccentSoft).Center().Children(func() {
-			ui.Icon(c, icon).FontSize(17).TextColor(colorAccent)
-		})
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(px(c, 18)).TextColor(colorAccent)
+		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(16).Bold()
+			ui.Text(c, title).FontSize(px(c, 17)).FontWeight(600).LineHeight(1.24)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12).TextColor(colorTextMuted)
+				ui.Text(c, subtitle).FontSize(px(c, 13)).TextColor(textMuted(c)).LineHeight(1.4)
 			}
 		})
 	})
 }
 
-func navPill(c *ui.Context, icon *ui.SVG, label string, active, dot, spinning bool, onClick func()) {
-	bg := colorCard
-	fg := colorTextMuted
-	var border ui.Color
+func navPill(c *ui.Context, icon *ui.SVG, label string, active bool, badge string, spinning bool, onClick func()) {
+	var b ui.Element
 	if active {
-		bg = colorAccent
-		fg = ui.RGB(255, 255, 255)
+		b = ui.PrimaryButton(c.Key("nav-"+label), "")
+	} else {
+		b = ui.Button(c.Key("nav-"+label), "")
 	}
-	b := ui.ButtonBase(c.Key("nav-"+label)).Label(label).Padding(8, 14).Gap(7).Radius(10).
-		Background(bg).TextColor(fg).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	if !active && b.Hovered() {
-		b.Background(colorMutedSoft)
-		b.TextColor(colorText)
+	fg := colorText
+	if active {
+		fg = colorOnAccent
 	}
-	if border.A > 0 {
-		b.Border(1, border)
+	acc := label
+	if badge != "" {
+		acc = label + "，" + badge
 	}
-	b.Children(func() {
+	b.Label(acc).OnClick(onClick).Children(func() {
 		if spinning {
-			ui.Spinner(c).Size(14, 14)
+			busyMark(c, 14, "正在制作")
 		} else if icon != nil {
-			ui.Icon(c, icon).FontSize(15).TextColor(fg)
+			ui.Icon(c, icon).FontSize(px(c, 15)).TextColor(fg)
 		}
-		ui.Text(c, label).FontSize(13).FontWeight(600).SingleLine().TextColor(fg)
-		if dot {
-			ui.Box(c).Size(7, 7).Radius(4).Background(colorWarning)
+		ui.Text(c, label).FontSize(px(c, 13)).FontWeight(600).SingleLine().TextColor(fg)
+		if badge != "" {
+			badgeColor := colorWarning
+			if active {
+				badgeColor = colorOnAccent
+			}
+			ui.Text(c, badge).FontSize(px(c, 12)).FontWeight(600).SingleLine().TextColor(badgeColor)
 		}
-	}).OnClick(onClick)
+	})
 }
 
-func softButton(c *ui.Context, icon *ui.SVG, label string, disabled bool, onClick func()) {
-	b := ui.ButtonBase(c).Label(label).Padding(7, 13).Gap(6).Radius(10).
-		Background(colorAccentSoft).Border(1, colorAccentBorder).TextColor(colorAccent).
-		AlignItems(ui.Center).Disabled(disabled).Cursor(ui.CursorPointer)
-	if !disabled && b.Hovered() {
-		b.Background(ui.Hex("#E0E7FF"))
-	}
-	b.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).FontSize(14).TextColor(colorAccent)
-		}
-		ui.Text(c, label).FontSize(13).FontWeight(600).SingleLine().TextColor(colorAccent)
-	}).OnClick(onClick)
-}
-
-func successButton(c *ui.Context, icon *ui.SVG, label string, disabled bool, onClick func()) {
-	b := ui.ButtonBase(c).Label(label).Padding(8, 15).Gap(6).Radius(10).
-		Background(colorSuccess).TextColor(ui.RGB(255, 255, 255)).
-		AlignItems(ui.Center).Disabled(disabled).Cursor(ui.CursorPointer)
-	if !disabled && b.Hovered() {
-		b.Background(ui.Hex("#047857"))
-	}
-	b.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).FontSize(14).TextColor(ui.RGB(255, 255, 255))
-		}
-		ui.Text(c, label).FontSize(13).FontWeight(600).SingleLine().TextColor(ui.RGB(255, 255, 255))
-	}).OnClick(onClick)
-}
-
-func iconButton(c *ui.Context, icon *ui.SVG, label string, primary, disabled bool, onClick func()) ui.Element {
+func labeledButton(c *ui.Context, icon *ui.SVG, label string, primary, disabled bool, onClick func()) ui.Element {
 	var b ui.Element
 	if primary {
 		b = ui.PrimaryButton(c, "")
 	} else {
 		b = ui.Button(c, "")
 	}
-	b.Label(label).Disabled(disabled).Children(func() {
+	fg := colorText
+	if primary {
+		fg = colorOnAccent
+	}
+	b.Label(label).Disabled(disabled).OnClick(onClick).Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).FontSize(14)
+			ui.Icon(c, icon).FontSize(px(c, 14)).TextColor(fg)
 		}
-		ui.Text(c, label).SingleLine()
-	}).OnClick(onClick)
+		ui.Text(c, label).SingleLine().TextColor(fg)
+	})
 	return b
+}
+
+func softButton(c *ui.Context, icon *ui.SVG, label string, disabled bool, onClick func()) {
+	labeledButton(c, icon, label, false, disabled, onClick)
+}
+
+func successButton(c *ui.Context, icon *ui.SVG, label string, disabled bool, onClick func()) {
+	labeledButton(c, icon, label, true, disabled, onClick)
+}
+
+func iconButton(c *ui.Context, icon *ui.SVG, label string, primary, disabled bool, onClick func()) ui.Element {
+	return labeledButton(c, icon, label, primary, disabled, onClick)
+}
+
+func dangerButton(c *ui.Context, label string, disabled bool, onClick func()) ui.Element {
+	return ui.Button(c, label).TextColor(colorDanger).Disabled(disabled).OnClick(onClick)
 }

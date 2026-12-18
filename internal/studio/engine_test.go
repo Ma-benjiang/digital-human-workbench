@@ -442,50 +442,6 @@ func TestOnlyThreeVendorsAndMigration(t *testing.T) {
 		}
 	}
 
-	// Simulate legacy project.json with mimo, wan, doubao, seedance, text, image
-	legacyDir := filepath.Join(t.TempDir(), "legacy")
-	if err := Write(filepath.Join(legacyDir, "project.json"), M{
-		"name":           "旧工程",
-		"voice_provider": "mimo",
-		"video_provider": "wan",
-		"ratio":          "9:16",
-		"resolution":     "720P",
-		"text":           M{"provider": "doubao", "model": "ep-123", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
-		"image":          M{"model": "qwen-image-3.0-pro", "size": "720*1280", "base_url": "https://dashscope.aliyuncs.com/api/v1"},
-		"voices": M{
-			"mimo":   M{"model": "mimo-v2.5", "base_url": "https://api.xiaomimimo.com/v1"},
-			"doubao": M{"model": "seed-icl-2.0", "base_url": "https://openspeech.bytedance.com", "speaker_id": "sp1"},
-		},
-		"videos": M{
-			"wan":      M{"model": "wan3.0-video", "base_url": "https://dashscope.aliyuncs.com/api/v1"},
-			"seedance": M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := Write(filepath.Join(legacyDir, "script.json"), []M{{"id": "s01", "title": "旧条", "t": "你好世界"}}); err != nil {
-		t.Fatal(err)
-	}
-	refs, err := s.Import(legacyDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lp, err := s.Load(refs[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if Str(lp.Config["text_provider"]) != "volcengine" || Str(lp.Config["image_provider"]) != "aliyun" || Str(lp.Config["voice_provider"]) != "aliyun" || Str(lp.Config["video_provider"]) != "aliyun" {
-		t.Fatalf("unexpected migrated providers: %v", lp.Config)
-	}
-	if _, hasMimo := Obj(lp.Config["voices"])["mimo"]; hasMimo {
-		t.Fatal("legacy mimo voice config was not removed")
-	}
-	if Str(Obj(Obj(lp.Config["voices"])["volcengine"])["speaker_id"]) != "sp1" {
-		t.Fatal("legacy doubao speaker_id lost during migration")
-	}
-	if err := ValidateConfig(lp.Config); err != nil {
-		t.Fatalf("migrated config failed validation: %v", err)
-	}
 }
 
 func TestModelCacheAndOptions(t *testing.T) {
@@ -567,7 +523,7 @@ func TestAddDraftsCleansTTSArtifactsAndExtractsArray(t *testing.T) {
 	if Str(shot1["motion"]) != "主播面对镜头自然说话，轻微点头" || Str(shot1["visual_action"]) != "主播面对镜头自然说话，轻微点头" {
 		t.Fatalf("motion/visual_action sync mismatch: %+v", shot1)
 	}
-	if Str(shot1["hook_type"]) != "细节观察" || Str(shot1["angle"]) != "细节观察" || Num(shot1["estimated_seconds"]) != 12.6 {
+	if Str(shot1["hook_type"]) != "细节观察" || Num(shot1["estimated_seconds"]) != 12.6 {
 		t.Fatalf("structured fields mismatch: %+v", shot1)
 	}
 	if Str(shot1["observed_facts"]) != "四分之一树脂关节男娃" {
@@ -710,7 +666,7 @@ func TestTextInputPassesExistingHistoryForRotation(t *testing.T) {
 	}
 }
 
-func TestLegacyImageFingerprintCompatibilityAndPromptDecoupling(t *testing.T) {
+func TestImageFingerprintInvalidatesOnSceneEdit(t *testing.T) {
 	s, _, ref := fixture(t)
 	prod := filepath.Join(t.TempDir(), "prod.png")
 	_ = os.WriteFile(prod, []byte("prod-bytes"), 0600)
@@ -734,18 +690,12 @@ func TestLegacyImageFingerprintCompatibilityAndPromptDecoupling(t *testing.T) {
 	_ = WriteFile(audFile, []byte("legacy-aud"))
 	_ = WriteFile(vidFile, []byte("legacy-vid"))
 
-	oldImgFP := Digest(M{
-		"provider": p.Config["image_provider"],
-		"photo":    Hash(p.Local(p.Config["avatar"])),
-		"product":  Hash(p.Local(p.Config["product_image"])),
-		"config":   p.ImageConfig(),
-		"prompt":   p.legacyImagePrompt(shot),
-	})
+	currentFP := p.Fingerprint(shot, "image")
 	p.Put(Str(shot["id"]), "image", M{
 		"status":      "ready",
 		"path":        imgFile,
 		"sha256":      Hash(imgFile),
-		"fingerprint": oldImgFP,
+		"fingerprint": currentFP,
 		"review":      M{"accepted": true},
 	})
 	p.Put(Str(shot["id"]), "audio", M{
@@ -756,7 +706,7 @@ func TestLegacyImageFingerprintCompatibilityAndPromptDecoupling(t *testing.T) {
 		"fingerprint": p.Fingerprint(shot, "audio"),
 		"review":      M{"accepted": true},
 	})
-	oldVidFP := p.videoFingerprintWithImageFP(shot, oldImgFP)
+	oldVidFP := p.videoFingerprintWithImageFP(shot, currentFP)
 	p.Put(Str(shot["id"]), "video", M{
 		"status":      "ready",
 		"path":        vidFile,
@@ -771,7 +721,7 @@ func TestLegacyImageFingerprintCompatibilityAndPromptDecoupling(t *testing.T) {
 	reloaded, _ := s.Load(ref.ID)
 	rShot, _ := reloaded.Find(Str(shot["id"]))
 	if reloaded.DisplayStatus(rShot, "image") != "ready" || reloaded.DisplayStatus(rShot, "video") != "ready" {
-		t.Fatalf("legacy fingerprints invalidated: image=%s video=%s", reloaded.DisplayStatus(rShot, "image"), reloaded.DisplayStatus(rShot, "video"))
+		t.Fatalf("current fingerprints invalidated: image=%s video=%s", reloaded.DisplayStatus(rShot, "image"), reloaded.DisplayStatus(rShot, "video"))
 	}
 
 	// Genuine scene edit must still invalidate downstream stages.
@@ -889,14 +839,6 @@ func TestDeleteProjectManagedAndImportedSafety(t *testing.T) {
 		t.Fatal("DeleteProject deleted external imported files!")
 	}
 
-	// 4. Tombstone blocks MergeLegacyProjects resurrection, but explicit Import clears tombstone
-	legacyDir := t.TempDir()
-	if err := Write(filepath.Join(legacyDir, "registry.json"), []ProjectRef{extRef}); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.MergeLegacyProjects([]string{legacyDir}); err != nil || n != 0 {
-		t.Fatalf("MergeLegacyProjects resurrected deleted project: n=%d err=%v", n, err)
-	}
 	reimported, err := s.Import(extDir)
 	if err != nil || len(reimported) != 1 {
 		t.Fatalf("explicit re-Import failed: %+v %v", reimported, err)
@@ -1047,24 +989,28 @@ func TestTextFailureNeverDeadlocksOrBlocksConfig(t *testing.T) {
 		t.Fatalf("expected 2 candidates even when count=3, got %d", len(p.Candidates()))
 	}
 
-	// 3. Historical manifest with text.status="uncertain" does not deadlock SaveConfig, Remaining, or retry.
-	p.State["text"] = M{"status": "uncertain", "message": "旧版网络中断"}
+	// 3. A text task left uncertain blocks config changes until it is cleared, then retry works.
+	p.State["text"] = M{"status": "uncertain", "message": "网络中断"}
 	if err := p.Save(); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = s.Load(ref.ID)
-	if p.Unresolved() {
-		t.Fatal("legacy text uncertain must not make Unresolved true")
+	if !p.Unresolved() {
+		t.Fatal("uncertain text task should stay unresolved")
 	}
 	p.Config["hook_type"] = "细节观察"
-	if err := s.SaveConfig(ref.ID, p.Config); err != nil {
-		t.Fatalf("SaveConfig blocked by legacy text uncertain: %v", err)
+	if err := s.SaveConfig(ref.ID, p.Config); err == nil {
+		t.Fatal("SaveConfig should refuse while a text task is uncertain")
 	}
-	if ids, err := s.Remaining(Job{Project: ref.ID, Stage: "text", IDs: []string{"project"}}); err != nil || len(ids) != 1 {
-		t.Fatalf("Remaining blocked by legacy text uncertain: ids=%v err=%v", ids, err)
+	if _, err := s.Remaining(Job{Project: ref.ID, Stage: "text", IDs: []string{"project"}}); err == nil {
+		t.Fatal("Remaining should refuse while a text task is uncertain")
+	}
+	p.State["text"] = M{"status": "failed"}
+	if err := p.Save(); err != nil {
+		t.Fatal(err)
 	}
 	if err := e.Start(ref.ID, "text", []string{"project"}, 2, false, false); err != nil {
-		t.Fatalf("Start blocked by legacy text uncertain: %v", err)
+		t.Fatalf("Start after clearing uncertain text failed: %v", err)
 	}
 	waitJob(t, e)
 	lastStatus(t, s, "completed")
@@ -1287,5 +1233,43 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 	p.Config["voiceover_audio_mode"] = providers.VoiceoverAudioNative
 	if got := resolveExportAudioMode(p, M{"snapshot": M{"AudioMode": providers.VoiceoverAudioNative}}); got != media.AudioModeKeepVideo {
 		t.Fatalf("expected AudioModeKeepVideo for native_voiceover, got %q", got)
+	}
+}
+
+func TestRequireAndKeyTellTheUserWhatToDo(t *testing.T) {
+	s, e := New(t.TempDir(), &memoryVault{values: map[string]string{}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, err := s.Key("DASHSCOPE_API_KEY")
+	if err == nil || !strings.Contains(err.Error(), "阿里百炼") || strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
+		t.Fatalf("key error should name the vendor: %v", err)
+	}
+	ref, err := s.Create("说明测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := p.Script[0]
+	_, err = p.Require(shot, "audio", true)
+	if err == nil || !strings.Contains(err.Error(), "配音还没准备好") || strings.Contains(err.Error(), "audio") {
+		t.Fatalf("require error should explain the missing step: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "voice.wav")
+	if err = os.WriteFile(path, []byte("wav"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.Put(Str(shot["id"]), "audio", M{
+		"status": "ready", "path": path, "sha256": Hash(path), "fingerprint": p.Fingerprint(shot, "audio"),
+	})
+	_, err = p.Require(shot, "audio", true)
+	if err == nil || !strings.Contains(err.Error(), "请先在右侧预览配音") {
+		t.Fatalf("unreviewed audio should say to preview it: %v", err)
+	}
+	if _, err = p.Require(shot, "audio", false); err != nil {
+		t.Fatal(err)
 	}
 }

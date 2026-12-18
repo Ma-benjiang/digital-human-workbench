@@ -58,7 +58,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	defer a.cancel()
 	tt := ui.NewTester(a.view, 1440, 960)
 
-	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象与声音", "商品图片与卖点", "主播参考样稿", "避免带大片文字的电商列表截图", "新建项目", "删除项目", "新增口播", "删除当前"} {
+	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象与声音", "商品图片与卖点", "主播参考样稿", "避免带大片文字的电商列表截图", "新建项目", "删除项目", "新增口播", "删除当前", "待设置", "还需要：", "上传主播正面照"} {
 		if !tt.HasText(text) {
 			t.Errorf("step1 missing %q", text)
 		}
@@ -71,7 +71,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e = tt.Click("写文案与选场景"); e != nil {
 		t.Fatal(e)
 	}
-	for _, text := range []string{"生成候选文案", "口播台词", "画面描述", "自动轮换（推荐）"} {
+	for _, text := range []string{"生成候选文案", "口播台词", "画面描述", "自动轮换（推荐）", "这是占位说明，请改成真正要说的话"} {
 		if !tt.HasText(text) {
 			t.Errorf("step2 missing %q", text)
 		}
@@ -142,7 +142,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e = tt.Click("账号设置"); e != nil {
 		t.Fatal(e)
 	}
-	for _, text := range []string{"第 1 步 · 填写服务商 API Key", "阿里百炼", "MiniMax", "字节火山引擎", "高性价比套餐（推荐）", "刷新可用模型", "显示全部模型"} {
+	for _, text := range []string{"第 1 步 · 填写服务商 API Key", "阿里百炼", "MiniMax", "字节火山引擎", "当前：", "高性价比套餐（推荐）", "刷新可用模型", "显示全部模型"} {
 		if !tt.HasText(text) {
 			t.Errorf("settings missing %q", text)
 		}
@@ -188,6 +188,25 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	saveShot(t, tt, "tasks")
 }
 
+func TestLargeTextAndHighContrastStillUsable(t *testing.T) {
+	s, e := studio.New(t.TempDir(), testVault{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Create("对比度测试"); e != nil {
+		t.Fatal(e)
+	}
+	a := newApp(s, t.TempDir())
+	defer a.cancel()
+	tt := ui.NewTesterWith(a.view, 1120, 720, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: true, TextScale: 1.4}})
+	for _, text := range []string{"数字人口播工作台", "准备素材", "写文案与选场景", "待设置", "还需要：", "上传主播正面照"} {
+		if !tt.HasText(text) {
+			t.Errorf("scaled window missing %q", text)
+		}
+	}
+	saveShot(t, tt, "step1-1120-contrast")
+}
+
 func TestDefaultSettingsAndWelcomeWithoutProject(t *testing.T) {
 	s, e := studio.New(t.TempDir(), testVault{})
 	if e != nil {
@@ -212,94 +231,6 @@ func TestDefaultSettingsAndWelcomeWithoutProject(t *testing.T) {
 	}
 }
 
-func TestResolveDataDirPreservesLegacyData(t *testing.T) {
-	t.Run("fresh install uses stable bundle id regardless of display name", func(t *testing.T) {
-		base := t.TempDir()
-		futureDir := filepath.Join(base, "未来新名字")
-		want := filepath.Join(base, stableStorageID)
-		if got := resolveDataDir(futureDir); got != want {
-			t.Fatalf("fresh install got %q want %q", got, want)
-		}
-	})
-
-	t.Run("legacy display dir beats window-state-only current dir", func(t *testing.T) {
-		base := t.TempDir()
-		newDir := filepath.Join(base, "数字人口播工作台")
-		legacyDir := filepath.Join(base, "口播工作台")
-		_ = os.MkdirAll(newDir, 0700)
-		_ = os.MkdirAll(legacyDir, 0700)
-		if err := os.WriteFile(filepath.Join(newDir, "window-state.json"), []byte(`{"width":1440}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(legacyDir, "registry.json"), []byte("[]"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if got := resolveDataDir(newDir); got != legacyDir {
-			t.Fatalf("legacy fallback got %q want %q", got, legacyDir)
-		}
-	})
-
-	t.Run("stable bundle dir stays primary after future renames", func(t *testing.T) {
-		base := t.TempDir()
-		stableDir := filepath.Join(base, stableStorageID)
-		futureDir := filepath.Join(base, "未来新名字")
-		_ = os.MkdirAll(stableDir, 0700)
-		if err := os.WriteFile(filepath.Join(stableDir, "registry.json"), []byte("[]"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if got := resolveDataDir(futureDir); got != stableDir {
-			t.Fatalf("stable dir got %q want %q", got, stableDir)
-		}
-	})
-
-	t.Run("current display dir preserved when renamed in future", func(t *testing.T) {
-		base := t.TempDir()
-		currentDir := filepath.Join(base, "数字人口播工作台")
-		futureDir := filepath.Join(base, "未来新名字")
-		_ = os.MkdirAll(currentDir, 0700)
-		if err := os.WriteFile(filepath.Join(currentDir, "registry.json"), []byte("[]"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if got := resolveDataDir(futureDir); got != currentDir {
-			t.Fatalf("current display dir fallback got %q want %q", got, currentDir)
-		}
-	})
-}
-
-func TestResolveCacheDirStableAndLegacy(t *testing.T) {
-	t.Run("fresh install uses stable bundle id", func(t *testing.T) {
-		base := t.TempDir()
-		futureCache := filepath.Join(base, "未来新名字")
-		want := filepath.Join(base, stableStorageID)
-		if got := resolveCacheDir(futureCache); got != want {
-			t.Fatalf("fresh cache got %q want %q", got, want)
-		}
-	})
-
-	t.Run("reuses cached ffmpeg in legacy dir", func(t *testing.T) {
-		base := t.TempDir()
-		currentCache := filepath.Join(base, "数字人口播工作台")
-		legacyCache := filepath.Join(base, "口播工作台")
-		_ = os.MkdirAll(filepath.Join(legacyCache, "ffmpeg"), 0700)
-		if err := os.WriteFile(filepath.Join(legacyCache, "ffmpeg", "ffmpeg"), []byte("bin"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if got := resolveCacheDir(currentCache); got != legacyCache {
-			t.Fatalf("legacy cache got %q want %q", got, legacyCache)
-		}
-
-		// Stable dir takes priority once populated.
-		stableCache := filepath.Join(base, stableStorageID)
-		_ = os.MkdirAll(filepath.Join(stableCache, "ffmpeg"), 0700)
-		if err := os.WriteFile(filepath.Join(stableCache, "ffmpeg", "ffmpeg"), []byte("bin"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if got := resolveCacheDir(filepath.Join(base, "未来新名字")); got != stableCache {
-			t.Fatalf("stable cache got %q want %q", got, stableCache)
-		}
-	})
-}
-
 func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	s, e := studio.New(t.TempDir(), testVault{})
 	if e != nil {
@@ -314,7 +245,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.State["text"] = studio.M{
-		"status":  "uncertain",
+		"status":  "failed",
 		"message": "网络请求未完成（连接被拒绝）",
 	}
 	if err := p.Save(); err != nil {
@@ -336,7 +267,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	}
 	saveShot(t, tt, "step2-error")
 
-	// Changing hook_type and saving is not blocked by legacy uncertain text status.
+	// A failed text draft can be edited and saved, then generated again.
 	a.config["hook_type"] = "日常场景"
 	a.dirty = true
 	if !a.save() {
@@ -521,7 +452,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	for _, want := range []string{"15秒旁白带货", "商品图片与卖点（必填）", "画外音声音准备（必填）", "佩戴 / 手部展示模特参考照（可选 · 不开口说话）", "下一步：写旁白与配分镜 →"} {
+	for _, want := range []string{"不出镜旁白", "商品图片与卖点（必填）", "画外音声音准备（必填）", "佩戴 / 手部展示模特参考照（可选 · 不开口说话）", "下一步：写旁白与配分镜 →"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step1 missing %q", want)
 		}
@@ -534,10 +465,19 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	if e = tt.Click("写旁白与配分镜"); e != nil {
 		t.Fatal(e)
 	}
-	for _, want := range []string{"画外音旁白台词", "分镜与多场景参考图（严格 3–4 张不同场景图，不支持单张）", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "转场方式", "用商品原图"} {
+	for _, want := range []string{"画外音旁白台词", "分镜图，必须 3–4 张，不能只用一张", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "用商品原图"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step2 missing %q", want)
 		}
+	}
+	if e = tt.Click("镜 2（3-8s）"); e != nil {
+		t.Fatal(e)
+	}
+	if !tt.HasText("转场方式") {
+		t.Fatal("broll step2 missing 转场方式 on shot 2")
+	}
+	if e = tt.Click("镜 1（0-3s）"); e != nil {
+		t.Fatal(e)
 	}
 
 	// Editing a storyboard field must stay focused/mutable and persist via save().

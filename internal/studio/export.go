@@ -91,7 +91,7 @@ func (s *Store) Export(ctx context.Context, project, shotID, folder, ffmpeg stri
 		e = Copy(Str(video["path"]), destination)
 	} else {
 		audio := p.Record(shotID, "audio")
-		e = media.ExportWithMode(ctx, ffmpeg, Str(video["path"]), Str(audio["path"]), destination, Str(shot["t"]), Bool(Obj(p.Config["output"])["subtitles"]), resolveExportAudioMode(p, video))
+		e = media.ExportWithMode(ctx, ffmpeg, Str(video["path"]), Str(audio["path"]), destination, resolveExportAudioMode(p, video))
 	}
 	if e != nil {
 		return e

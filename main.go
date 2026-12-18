@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -38,7 +39,7 @@ type app struct {
 	candidates                           []studio.M
 	statuses                             map[string]map[string]string
 	projectID, shotID, tab, previewStage string
-	step, previewTab                     int
+	step, previewTab, storyboardSlot     int
 	showAdvanced, newModal               bool
 	showAllModels                        bool
 	modalName, newName, message          string
@@ -46,7 +47,8 @@ type app struct {
 	modelCache                           map[string]studio.VendorModels
 	modelLoading                         map[string]bool
 	dirty, working                       bool
-	count, taskID, reuseID               string
+	count, reuseID                       string
+	taskIDs                              map[string]*string
 	lastJobState, textError              string
 	jobStateReady                        bool
 	forceQuit, closePrompting            bool
@@ -549,6 +551,7 @@ func (a *app) selectShot(id string) {
 	a.stopPreview()
 	a.shotID = id
 	a.shot = nil
+	a.storyboardSlot = 0
 	a.refresh()
 }
 
@@ -599,6 +602,17 @@ func (a *app) deleteShot(id string) {
 	})
 }
 
+func (a *app) taskIDPtr(stage string) *string {
+	if a.taskIDs == nil {
+		a.taskIDs = map[string]*string{}
+	}
+	if a.taskIDs[stage] == nil {
+		s := ""
+		a.taskIDs[stage] = &s
+	}
+	return a.taskIDs[stage]
+}
+
 func (a *app) applyCandidate(candidateID string) {
 	if a.project == nil || a.shotID == "" || a.busy() {
 		return
@@ -610,9 +624,39 @@ func (a *app) applyCandidate(candidateID string) {
 		}
 	}
 	project, shotID := a.projectID, a.shotID
+	cur := strings.TrimSpace(studio.Str(a.shot["t"]))
+	next := ""
+	for _, cand := range a.candidates {
+		if studio.Str(cand["id"]) == candidateID {
+			next = strings.TrimSpace(studio.Str(cand["t"]))
+		}
+	}
+	needsConfirm := !studio.IsPlaceholderScript(cur) && cur != next
+	applied := false
 	a.task(func() error {
-		return a.store.ApplyCandidateToShot(project, shotID, candidateID)
+		if needsConfirm {
+			r, e := mygo.Dialog.Message(mygo.MessageOptions{
+				Parent:       a.win,
+				Type:         mygo.MessageWarning,
+				Message:      "用这条候选替换当前台词？",
+				Detail:       "当前写好的台词会被换掉。已经确认过的场景图会尽量保留。",
+				Buttons:      []string{"取消", "替换当前台词"},
+				CancelButton: 0,
+			})
+			if e != nil || r.Button != 1 {
+				return e
+			}
+		}
+		if e := a.store.ApplyCandidateToShot(project, shotID, candidateID); e != nil {
+			return e
+		}
+		applied = true
+		return nil
 	}, func() {
+		if !applied {
+			a.message = "已取消"
+			return
+		}
 		a.dirty = false
 		a.shot = nil
 		a.stopPreview()
@@ -645,9 +689,29 @@ func (a *app) clearCandidates() {
 		return
 	}
 	project := a.projectID
+	cleared := false
 	a.task(func() error {
-		return a.store.ClearCandidates(project)
+		r, e := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:       a.win,
+			Type:         mygo.MessageWarning,
+			Message:      "清空这批候选文案？",
+			Detail:       "清空后需要重新生成。已经用到视频里的台词不会被删掉。",
+			Buttons:      []string{"取消", "清空候选"},
+			CancelButton: 0,
+		})
+		if e != nil || r.Button != 1 {
+			return e
+		}
+		if e = a.store.ClearCandidates(project); e != nil {
+			return e
+		}
+		cleared = true
+		return nil
 	}, func() {
+		if !cleared {
+			a.message = "已取消"
+			return
+		}
 		a.message = "已清空候选文案"
 	})
 }
@@ -692,8 +756,17 @@ func (a *app) chooseAsset(kind string) {
 		return
 	}
 	project := a.projectID
+	title, filter := "选择素材", mygo.FileFilter{Name: "图片或录音", Extensions: []string{"jpg", "jpeg", "png", "webp", "wav", "mp3", "m4a"}}
+	switch kind {
+	case "voice_reference":
+		title, filter = "选择参考录音", mygo.FileFilter{Name: "录音", Extensions: []string{"wav", "mp3", "m4a"}}
+	case "avatar":
+		title, filter = "选择主播或模特照片", mygo.FileFilter{Name: "照片", Extensions: []string{"jpg", "jpeg", "png", "webp"}}
+	case "product_image":
+		title, filter = "选择商品图片", mygo.FileFilter{Name: "图片", Extensions: []string{"jpg", "jpeg", "png", "webp"}}
+	}
 	a.task(func() error {
-		paths, e := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: "选择素材", Filters: []mygo.FileFilter{{Name: "图片或录音", Extensions: []string{"jpg", "jpeg", "png", "webp", "wav", "mp3", "m4a"}}}})
+		paths, e := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: title, Filters: []mygo.FileFilter{filter}})
 		if e != nil || len(paths) == 0 {
 			return e
 		}
@@ -814,6 +887,47 @@ func (a *app) removeStoryboardSlot(slotIdx int) {
 			return
 		}
 	}
+	stageKey := studio.ImageStageKey(slotIdx)
+	rec := a.project.Record(a.shotID, stageKey)
+	st := ""
+	if a.statuses != nil && a.statuses[a.shotID] != nil {
+		st = a.statuses[a.shotID][stageKey]
+	}
+	hasMedia := st == "ready" || st == "stale" || studio.Str(rec["path"]) != "" || studio.Str(sb[slotIdx]["image_override"]) != ""
+	if !hasMedia {
+		a.deleteStoryboardSlot(slotIdx)
+		return
+	}
+	removed := false
+	a.task(func() error {
+		r, e := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:       a.win,
+			Type:         mygo.MessageWarning,
+			Message:      fmt.Sprintf("删除镜 %d？", slotIdx+1),
+			Detail:       "这一镜已经有图片。删除后需要重新准备；已经下载的文件仍留在工程目录里。",
+			Buttons:      []string{"取消", "删除这一镜"},
+			CancelButton: 0,
+		})
+		if e != nil || r.Button != 1 {
+			return e
+		}
+		removed = true
+		return nil
+	}, func() {
+		if !removed {
+			a.message = "已取消"
+			return
+		}
+		a.deleteStoryboardSlot(slotIdx)
+		a.message = "已删除这一镜，本地图片仍留在工程目录"
+	})
+}
+
+func (a *app) deleteStoryboardSlot(slotIdx int) {
+	sb := a.ensureShotStoryboard()
+	if len(sb) <= studio.MinStoryboardShots || slotIdx < 0 || slotIdx >= len(sb) {
+		return
+	}
 	sb = append(append([]studio.M{}, sb[:slotIdx]...), sb[slotIdx+1:]...)
 	if len(sb) > 0 {
 		delete(sb[0], "transition")
@@ -930,6 +1044,15 @@ func (a *app) generate(stage string, force, resume bool) {
 	if a.project == nil {
 		return
 	}
+	if !resume {
+		if err := a.prepareGenerate(stage, force); err != nil {
+			a.message = a.store.Redact(err)
+			if stage == "text" {
+				a.textError = a.message
+			}
+			return
+		}
+	}
 	ids := []string{a.shotID}
 	project, count := a.projectID, int(studio.Num(strings.TrimSpace(a.count)))
 	estimate := a.project.Estimate(stage, ids)
@@ -957,7 +1080,11 @@ func (a *app) generate(stage string, force, resume bool) {
 	started := false
 	a.task(func() error {
 		if !resume {
-			r, e := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageQuestion, Message: "开始生成？", Detail: estimate, Buttons: []string{"取消", "生成"}, CancelButton: 0})
+			name := stageNames[stage]
+			if name == "" {
+				name = "这一步"
+			}
+			r, e := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageQuestion, Message: "开始生成" + name + "？", Detail: estimate + "。取消不会向供应商提交。", Buttons: []string{"取消", "生成"}, CancelButton: 0})
 			if e != nil {
 				return e
 			}
@@ -988,6 +1115,20 @@ func (a *app) generate(stage string, force, resume bool) {
 			a.lastJobState = ""
 		}
 	})
+}
+
+func (a *app) prepareGenerate(stage string, force bool) error {
+	if a.project == nil {
+		return errors.New("请先新建或打开一个项目")
+	}
+	if (stage == "audio" || stage == "video") && a.shot != nil && studio.IsPlaceholderScript(studio.Str(a.shot["t"])) {
+		return errors.New("台词还是占位说明。请先写成真正要说的话，再生成配音")
+	}
+	count := int(studio.Num(strings.TrimSpace(a.count)))
+	if stage == "text" && (count < 1 || count > 5) {
+		return errors.New("候选文案每次生成 1 到 5 条")
+	}
+	return a.engine.Check(a.projectID, stage, []string{a.shotID}, count, force)
 }
 
 func countSafe(n int) int {
@@ -1029,63 +1170,7 @@ func (a *app) export(raw bool) {
 	}, func() { a.stopPreview() })
 }
 
-const (
-	appVersion      = "0.1.0"
-	stableStorageID = studio.StorageID
-)
-
-var storageDirOrder = []string{stableStorageID, "口播工作台", "数字人口播工作台"}
-
-func hasStoreData(dir string) bool {
-	for _, name := range []string{"registry.json", "jobs.json", "defaults.json", "models-cache.json", "ffmpeg.json", "storage-meta.json"} {
-		if studio.Exists(filepath.Join(dir, name)) {
-			return true
-		}
-	}
-	return false
-}
-
-func storageDirCandidates(defaultDir string) []string {
-	cleanDefault := filepath.Clean(defaultDir)
-	parent := filepath.Dir(cleanDefault)
-	seen := map[string]bool{}
-	out := make([]string, 0, len(storageDirOrder)+1)
-	add := func(dir string) {
-		c := filepath.Clean(dir)
-		if c == "" || seen[c] {
-			return
-		}
-		seen[c] = true
-		out = append(out, c)
-	}
-	for _, name := range storageDirOrder {
-		add(filepath.Join(parent, name))
-	}
-	add(cleanDefault)
-	return out
-}
-
-func resolveDataDir(defaultDir string) string {
-	for _, candidate := range storageDirCandidates(defaultDir) {
-		if hasStoreData(candidate) {
-			return candidate
-		}
-	}
-	return filepath.Join(filepath.Dir(filepath.Clean(defaultDir)), stableStorageID)
-}
-
-func hasCachedFFmpeg(cacheDir string) bool {
-	return studio.Exists(filepath.Join(cacheDir, "ffmpeg", "ffmpeg")) || studio.Exists(filepath.Join(cacheDir, "ffmpeg", "ffmpeg.exe"))
-}
-
-func resolveCacheDir(defaultCache string) string {
-	for _, candidate := range storageDirCandidates(defaultCache) {
-		if hasCachedFFmpeg(candidate) {
-			return candidate
-		}
-	}
-	return filepath.Join(filepath.Dir(filepath.Clean(defaultCache)), stableStorageID)
-}
+const appVersion = "0.1.0"
 
 func main() {
 	mygo.App.SetName("数字人口播工作台")
@@ -1109,14 +1194,9 @@ func main() {
 		if e != nil {
 			log.Fatal(e)
 		}
-		origUserData := dir
-		override := os.Getenv("KOUBO_DATA_DIR")
-		if override != "" {
+		if override := os.Getenv("KOUBO_DATA_DIR"); override != "" {
 			dir = override
 			cache = filepath.Join(override, "cache")
-		} else {
-			dir = resolveDataDir(dir)
-			cache = resolveCacheDir(cache)
 		}
 		mygo.App.SetPath(mygo.PathUserData, dir)
 		mygo.App.SetPath(mygo.PathCache, cache)
@@ -1125,11 +1205,6 @@ func main() {
 			mygo.Dialog.Error("无法打开工程库", e.Error())
 			mygo.App.Quit()
 			return
-		}
-		if override == "" {
-			if _, err := s.MergeLegacyProjects(storageDirCandidates(origUserData)); err != nil {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("合并历史工程索引失败：%v", err))
-			}
 		}
 		if err := s.PrepareUpgradeBackup(appVersion); err != nil {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("升级前自动备份失败：%v", err))

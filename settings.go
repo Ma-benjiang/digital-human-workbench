@@ -40,12 +40,22 @@ func filterModelOptions(options []string, query string) []string {
 	return append(starts, contains...)
 }
 
+func (a *app) comboLine() string {
+	if a.config == nil {
+		return "还没有模型组合"
+	}
+	pair := func(label, key string) string {
+		return label + " " + providers.VendorLabel(studio.Str(a.config[key]))
+	}
+	return pair("文案", "text_provider") + " · " + pair("生图", "image_provider") + " · " + pair("配音", "voice_provider") + " · " + pair("视频", "video_provider")
+}
+
 func (a *app) modelComboField(c *ui.Context, m studio.M, key, label, vendor, stage string) {
 	v := studio.Str(m[key])
 	options := a.store.ModelOptions(a.modelCache, vendor, stage, v, a.showAllModels)
 	ui.Field(c.Key(fmt.Sprintf("model-%p-%s-%s", m, vendor, stage)), label, func() {
 		cb := ui.ComboboxBase(c, &v)
-		cb.Input.FillWidth().Padding(6, 10).Radius(10).Background(colorSubCard).Border(1, colorBorder).
+		cb.Input.FillWidth().Padding(6, 10).Radius(10).Background(colorSubCard).Border(1, colorBorderStrong).
 			Placeholder("点此选择或直接输入模型名").Label(label).Disabled(a.busy())
 		if cb.Input.Changed() {
 			m[key] = v
@@ -56,7 +66,7 @@ func (a *app) modelComboField(c *ui.Context, m studio.M, key, label, vendor, sta
 			shown = filterModelOptions(options, v)
 		}
 		cb.Popup(func(panel ui.Element) {
-			panel.Padding(4).Radius(10).Background(colorCard).Border(1, colorBorder).
+			panel.Padding(4).Radius(10).Background(colorCard).Border(1, hairline(c)).
 				Shadow(0, 6, 20, 0, ui.RGBA(15, 23, 42, 0.14))
 			ui.Scroll(c).MaxHeight(240).FillWidth().Children(func() {
 				for _, opt := range shown {
@@ -65,11 +75,11 @@ func (a *app) modelComboField(c *ui.Context, m studio.M, key, label, vendor, sta
 						item.Background(colorAccentSoft).TextColor(colorAccent)
 					}
 					item.Children(func() {
-						ui.Text(c, opt).FontSize(13).SingleLine().Ellipsis("…")
+						ui.Text(c, opt).FontSize(px(c, 13)).SingleLine().Ellipsis("…")
 					})
 				}
 				if len(shown) == 0 {
-					ui.Text(c, "无匹配预置模型，可直接保留你输入的名称").FontSize(12).TextColor(colorTextMuted).Padding(8, 10)
+					ui.Text(c, "无匹配预置模型，可直接保留你输入的名称").FontSize(px(c, 12)).TextColor(textMuted(c)).Padding(8, 10)
 				}
 			})
 		})
@@ -142,9 +152,9 @@ func (a *app) applyBundlePreset(name string) {
 
 func (a *app) settings(c *ui.Context) {
 	ui.Scroll(c.Key("settings-view")).Grow(1).FillHeight().Padding(24).Gap(16).Children(func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, "账号设置").FontSize(22).Bold()
-			ui.Text(c, "只支持阿里百炼、MiniMax、字节火山引擎三家；每家填 1 个统一 API Key 即可调用旗下全部模型，保存后自动查询可用模型。").FontSize(13).TextColor(colorTextMuted)
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Text(c, "账号设置").FontSize(px(c, 28)).FontWeight(600).LineHeight(1.15)
+			ui.Text(c, "三家就够了：阿里百炼、MiniMax、字节火山引擎。每家一个 Key，保存后会自己查出能用的模型。").FontSize(px(c, 15)).FontWeight(400).TextColor(textMuted(c)).LineHeight(1.47)
 		})
 
 		card(c).Children(func() {
@@ -156,7 +166,7 @@ func (a *app) settings(c *ui.Context) {
 				loading := a.modelLoading[vendor]
 				softCard(c.Key("key-card-" + key)).Padding(12).Gap(8).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-						ui.Text(c, studio.KeyLabels[i]).FontSize(14).Bold()
+						ui.Text(c, studio.KeyLabels[i]).FontSize(px(c, 14)).Bold()
 						if configured {
 							statusPill(c, "已配置 ✓", "success")
 						} else {
@@ -170,9 +180,9 @@ func (a *app) settings(c *ui.Context) {
 							statusPill(c, "模型查询失败", "warning")
 						}
 						ui.Spacer(c)
-						ui.Text(c, key).FontSize(11).TextColor(colorTextMuted)
+						ui.Text(c, key).FontSize(px(c, 13)).TextColor(textMuted(c))
 					})
-					ui.Text(c, vendorDescs[key]).FontSize(12).TextColor(colorTextMuted)
+					ui.Text(c, vendorDescs[key]).FontSize(px(c, 12)).TextColor(textMuted(c))
 					ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 						value := a.keys[key]
 						if ui.TextInput(c, &value).Password().Placeholder("粘贴 " + studio.KeyLabels[i] + " 的 API Key").Label(studio.KeyLabels[i] + " API Key").Grow(1).Disabled(a.busy()).Changed() {
@@ -189,9 +199,33 @@ func (a *app) settings(c *ui.Context) {
 						ui.Button(c, "刷新模型").Disabled(a.busy() || !configured || loading).OnClick(func() {
 							a.refreshVendorModels(vendor, false)
 						})
-						ui.Button(c, "清空").Disabled(a.busy() || !configured).OnClick(func() {
-							a.task(func() error { return a.store.DeleteKey(key) }, func() {
-								a.message = "已删除 " + studio.KeyLabels[i] + " API Key"
+						dangerButton(c, "清空", a.busy() || !configured, func() {
+							label := studio.KeyLabels[i]
+							keyName := key
+							deleted := false
+							a.task(func() error {
+								r, e := mygo.Dialog.Message(mygo.MessageOptions{
+									Parent:       a.win,
+									Type:         mygo.MessageWarning,
+									Message:      "清空" + label + "的 API Key？",
+									Detail:       "清空后要重新粘贴才能继续用这家服务。已经做好的工程不会被删除。",
+									Buttons:      []string{"取消", "清空密钥"},
+									CancelButton: 0,
+								})
+								if e != nil || r.Button != 1 {
+									return e
+								}
+								if e = a.store.DeleteKey(keyName); e != nil {
+									return e
+								}
+								deleted = true
+								return nil
+							}, func() {
+								if !deleted {
+									a.message = "已取消"
+									return
+								}
+								a.message = "已删除 " + label + " API Key"
 							})
 						})
 					})
@@ -200,7 +234,8 @@ func (a *app) settings(c *ui.Context) {
 		})
 
 		card(c).Children(func() {
-			sectionHeader(c, iconSparkles, "第 2 步 · 选择模型组合（可查询、可搜索、也可自由混搭）", "下拉列表自动合并实时查到的模型和推荐兜底；点击即可搜索，或直接输入新模型名")
+			sectionHeader(c, iconSparkles, "第 2 步 · 模型组合", "点套餐一次换好四项。下面也可以单独改，输入框里能直接搜模型名。")
+			ui.Text(c, "当前："+a.comboLine()).FontSize(px(c, 13)).FontWeight(600).MaxLines(2)
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).FillWidth().Children(func() {
 				softButton(c, iconSparkles, "高性价比套餐（推荐）", a.busy(), func() { a.applyBundlePreset("budget") })
 				ui.Button(c, "只用阿里一个 Key").Disabled(a.busy()).OnClick(func() { a.applyBundlePreset("aliyun") })
@@ -253,7 +288,7 @@ func (a *app) settings(c *ui.Context) {
 				if vp == "volcengine" {
 					a.field(c, voiceCfg, "speaker_id", "火山声音复刻 speaker_id（或填 custom_speaker_id）", false)
 					a.field(c, voiceCfg, "custom_speaker_id", "后付费自定义音色名（可选）", false)
-					ui.Text(c, "提示：如果火山控制台将语音技术与方舟分成两套密钥，可改用阿里百炼或 MiniMax 配音。").FontSize(11).TextColor(colorTextMuted)
+					ui.Text(c, "提示：如果火山控制台将语音技术与方舟分成两套密钥，可改用阿里百炼或 MiniMax 配音。").FontSize(px(c, 13)).TextColor(textMuted(c))
 				} else {
 					a.field(c, voiceCfg, "voice_id", "已有音色 ID（若没有，上传参考录音后点下方按钮创建）", false)
 				}
@@ -264,18 +299,18 @@ func (a *app) settings(c *ui.Context) {
 					}
 					r := a.project.StageRecord("project", "enroll")
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Text(c, "音色克隆状态："+statusName(studio.Str(r["status"]))).FontSize(12).TextColor(colorTextMuted)
+						ui.Text(c, "音色克隆状态："+statusName(studio.Str(r["status"]))).FontSize(px(c, 12)).TextColor(textMuted(c))
 						ui.Button(c, "用参考录音创建音色").Disabled(a.busy() || r["status"] == "uncertain" || r["status"] == "pending").OnClick(func() { a.generate("enroll", false, false) })
 						if r["status"] == "pending" {
 							ui.Button(c, "恢复音色查询").Disabled(a.busy()).OnClick(func() { a.generate("enroll", false, true) })
 						}
 					})
 					if r["status"] == "uncertain" {
-						ui.Text(c, "音色提交结果待确认：请在控制台核实，填写音色 ID 后关联或解除锁定。").FontSize(12).TextColor(colorWarning)
-						ui.TextInput(c, &a.taskID).Label("原音色 ID").FillWidth()
+						ui.Text(c, "音色提交结果待确认：请在控制台核实，填写音色 ID 后关联或解除锁定。").FontSize(px(c, 12)).TextColor(colorWarning)
+						ui.TextInput(c, a.taskIDPtr("enroll")).Label("原音色 ID").FillWidth()
 						ui.Row(c).Gap(8).Children(func() {
 							ui.Button(c, "关联原音色 ID").Disabled(a.busy()).OnClick(func() {
-								if e := a.store.Resolve(a.projectID, "project", "enroll", a.taskID, false); e != nil {
+								if e := a.store.Resolve(a.projectID, "project", "enroll", strings.TrimSpace(*a.taskIDPtr("enroll")), false); e != nil {
 									a.message = e.Error()
 								}
 								a.refresh()
@@ -338,11 +373,11 @@ func (a *app) settings(c *ui.Context) {
 				})
 			})
 			if vdp == "minimax" {
-				ui.Text(c, "MiniMax H3 为音画同出模型：已自动将完整台词写入提示词并按配音时长匹配秒数（4–15 秒）；若需 100% 锁定原图原声，建议改用阿里 wan2.2-s2v。").FontSize(11).TextColor(colorTextMuted)
+				ui.Text(c, "MiniMax H3 为音画同出模型：已自动将完整台词写入提示词并按配音时长匹配秒数（4–15 秒）；若需 100% 锁定原图原声，建议改用阿里 wan2.2-s2v。").FontSize(px(c, 13)).TextColor(textMuted(c))
 			} else if providers.IsAliyunS2V(vdp, curModel) {
-				ui.Text(c, "阿里百炼 wan2.2-s2v 为音频驱动数字人口型模型：100% 锁定场景图并保留原配音，画幅与时长自动跟随素材（支持 480P / 720P，配音须 2–20 秒）。").FontSize(11).TextColor(colorTextMuted)
+				ui.Text(c, "阿里百炼 wan2.2-s2v 为音频驱动数字人口型模型：100% 锁定场景图并保留原配音，画幅与时长自动跟随素材（支持 480P / 720P，配音须 2–20 秒）。").FontSize(px(c, 13)).TextColor(textMuted(c))
 			} else if vdp == "aliyun" {
-				ui.Text(c, "Wan 3.0 为音画同出模型（已写入完整台词并随配音自适应时长）；如需 100% 锁定场景图和原配音不改词，建议改选 wan2.2-s2v。").FontSize(11).TextColor(colorTextMuted)
+				ui.Text(c, "Wan 3.0 为音画同出模型（已写入完整台词并随配音自适应时长）；如需 100% 锁定场景图和原配音不改词，建议改选 wan2.2-s2v。").FontSize(px(c, 13)).TextColor(textMuted(c))
 			}
 		})
 
@@ -394,9 +429,9 @@ func (a *app) settings(c *ui.Context) {
 					ui.Divider(c)
 					ui.Text(c, "本地工具与工程库").Bold()
 					if a.ffStatus.Available {
-						ui.Text(c, "FFmpeg 已就绪（"+a.ffStatus.Source+"）："+a.ffStatus.Path).FontSize(12).TextColor(colorSuccess)
+						ui.Text(c, "FFmpeg 已就绪（"+a.ffStatus.Source+"）："+a.ffStatus.Path).FontSize(px(c, 12)).TextColor(colorSuccess)
 					} else {
-						ui.Text(c, "未找到可运行的 FFmpeg（用于换回原配音和加字幕）").FontSize(12).TextColor(colorTextMuted)
+						ui.Text(c, "未找到可运行的 FFmpeg（用于把清晰配音合成进成片）").FontSize(px(c, 12)).TextColor(textMuted(c))
 					}
 					ui.Row(c).Gap(8).Wrap().Children(func() {
 						ui.Button(c, "重新检测 FFmpeg").Disabled(a.busy()).OnClick(func() {
@@ -409,8 +444,8 @@ func (a *app) settings(c *ui.Context) {
 						}
 						ui.Button(c, "打开本地工程文件夹").OnClick(func() { _ = mygo.Shell.OpenPath(a.store.Dir) })
 					})
-					ui.Text(c, "工程库位置："+a.store.Dir).FontSize(11).TextColor(colorTextMuted)
-					ui.Text(c, "升级保护：数据目录与系统密钥均固定绑定应用标识，后续改名或升级会自动保留工程并先备份配置。").FontSize(11).TextColor(colorTextMuted)
+					ui.Text(c, "工程库位置："+a.store.Dir).FontSize(px(c, 13)).TextColor(textMuted(c))
+					ui.Text(c, "升级保护：数据目录与系统密钥均固定绑定应用标识，后续改名或升级会自动保留工程并先备份配置。").FontSize(px(c, 13)).TextColor(textMuted(c))
 				})
 			})
 		})
@@ -447,23 +482,24 @@ func (a *app) unlockProject(stage string) {
 func (a *app) taskView(c *ui.Context) {
 	ui.Scroll(c.Key("tasks-view")).Grow(1).FillHeight().Padding(24).Gap(14).Children(func() {
 		ui.Row(c).Gap(16).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "任务记录").FontSize(22).Bold()
-				ui.Text(c, "查看当前与历史云端任务状态、中断恢复与暂停；重新打开软件会自动续查已知云端任务，不会重复下单扣费。").FontSize(12).TextColor(colorTextMuted)
+			ui.Column(c).Grow(1).Gap(6).Children(func() {
+				ui.Text(c, "任务记录").FontSize(px(c, 28)).FontWeight(600).LineHeight(1.15)
+				ui.Text(c, "这里只记已经提交过的任务。重新打开软件会接着查，不会再扣一次费。").FontSize(px(c, 15)).FontWeight(400).TextColor(textMuted(c)).LineHeight(1.47)
+				ui.Text(c, "暂停只停下这台电脑上的等待。云端任务可能仍在进行，费用以供应商账单为准。").FontSize(px(c, 13)).TextColor(textMuted(c)).LineHeight(1.45)
 			})
-			ui.Button(c, "暂停当前任务").Disabled(!a.store.Busy()).OnClick(a.engine.Pause)
+			ui.Button(c, "暂停本机等待").Disabled(!a.store.Busy()).OnClick(a.engine.Pause)
 		})
 		for i := len(a.jobs) - 1; i >= 0; i-- {
 			job := a.jobs[i]
 			card(c.Key(job.ID)).Padding(16).Gap(8).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-					ui.Text(c, stageNames[job.Stage]).FontSize(15).Bold()
+					ui.Text(c, stageNames[job.Stage]).FontSize(px(c, 15)).Bold()
 					statusPill(c, statusName(job.Status), statusKind(job.Status, job.Status == "completed"))
 					ui.Spacer(c)
-					ui.Text(c, job.Started.Local().Format("01-02 15:04:05")).FontSize(12).TextColor(colorTextMuted)
+					ui.Text(c, job.Started.Local().Format("01-02 15:04:05")).FontSize(px(c, 12)).TextColor(textMuted(c))
 				})
 				if job.Message != "" {
-					ui.Text(c, job.Message).FontSize(13).TextColor(colorTextMuted)
+					ui.Text(c, job.Message).FontSize(px(c, 13)).TextColor(textMuted(c))
 				}
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Button(c, "回到对应项目").Disabled(a.working).OnClick(func() { a.selectProject(job.Project); a.tab = "开始创作" })
@@ -475,9 +511,9 @@ func (a *app) taskView(c *ui.Context) {
 		}
 		if len(a.jobs) == 0 {
 			card(c).Center().Padding(36).Gap(8).Children(func() {
-				ui.Icon(c, iconList).FontSize(26).TextColor(colorTextMuted)
-				ui.Text(c, "还没有任务记录").FontSize(15).Bold()
-				ui.Text(c, "在「开始创作」生成文案、场景图、配音或视频后，进度和记录会显示在这里。").FontSize(13).TextColor(colorTextMuted)
+				ui.Icon(c, iconList).FontSize(px(c, 26)).TextColor(textMuted(c))
+				ui.Text(c, "还没有任务记录").FontSize(px(c, 15)).Bold()
+				ui.Text(c, "在「开始创作」生成文案、场景图、配音或视频后，进度和记录会显示在这里。").FontSize(px(c, 13)).TextColor(textMuted(c))
 			})
 		}
 	})
