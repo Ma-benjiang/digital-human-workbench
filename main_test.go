@@ -58,7 +58,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	defer a.cancel()
 	tt := ui.NewTester(a.view, 1440, 960)
 
-	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象与声音", "商品图片与卖点", "主播参考样稿", "避免带大片文字的电商列表截图", "新建项目", "删除项目", "新增口播", "删除当前"} {
+	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象与声音", "商品图片与卖点", "主播参考样稿", "避免带大片文字的电商列表截图", "新建项目", "删除项目", "新增口播", "删除当前", "待设置", "还需要：", "上传主播正面照"} {
 		if !tt.HasText(text) {
 			t.Errorf("step1 missing %q", text)
 		}
@@ -71,7 +71,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e = tt.Click("写文案与选场景"); e != nil {
 		t.Fatal(e)
 	}
-	for _, text := range []string{"生成候选文案", "口播台词", "画面描述", "自动轮换（推荐）"} {
+	for _, text := range []string{"生成候选文案", "口播台词", "画面描述", "自动轮换（推荐）", "这是占位说明，请改成真正要说的话"} {
 		if !tt.HasText(text) {
 			t.Errorf("step2 missing %q", text)
 		}
@@ -142,7 +142,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e = tt.Click("账号设置"); e != nil {
 		t.Fatal(e)
 	}
-	for _, text := range []string{"第 1 步 · 填写服务商 API Key", "阿里百炼", "MiniMax", "字节火山引擎", "高性价比套餐（推荐）", "刷新可用模型", "显示全部模型"} {
+	for _, text := range []string{"第 1 步 · 填写服务商 API Key", "阿里百炼", "MiniMax", "字节火山引擎", "当前：", "高性价比套餐（推荐）", "刷新可用模型", "显示全部模型"} {
 		if !tt.HasText(text) {
 			t.Errorf("settings missing %q", text)
 		}
@@ -186,6 +186,25 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 		t.Fatal("batch queue should be removed from tasks view")
 	}
 	saveShot(t, tt, "tasks")
+}
+
+func TestLargeTextAndHighContrastStillUsable(t *testing.T) {
+	s, e := studio.New(t.TempDir(), testVault{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Create("对比度测试"); e != nil {
+		t.Fatal(e)
+	}
+	a := newApp(s, t.TempDir())
+	defer a.cancel()
+	tt := ui.NewTesterWith(a.view, 1120, 720, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: true, TextScale: 1.4}})
+	for _, text := range []string{"数字人口播工作台", "准备素材", "写文案与选场景", "待设置", "还需要：", "上传主播正面照"} {
+		if !tt.HasText(text) {
+			t.Errorf("scaled window missing %q", text)
+		}
+	}
+	saveShot(t, tt, "step1-1120-contrast")
 }
 
 func TestDefaultSettingsAndWelcomeWithoutProject(t *testing.T) {
@@ -433,7 +452,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	for _, want := range []string{"15秒旁白带货", "商品图片与卖点（必填）", "画外音声音准备（必填）", "佩戴 / 手部展示模特参考照（可选 · 不开口说话）", "下一步：写旁白与配分镜 →"} {
+	for _, want := range []string{"不出镜旁白", "商品图片与卖点（必填）", "画外音声音准备（必填）", "佩戴 / 手部展示模特参考照（可选 · 不开口说话）", "下一步：写旁白与配分镜 →"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step1 missing %q", want)
 		}
@@ -446,7 +465,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	if e = tt.Click("写旁白与配分镜"); e != nil {
 		t.Fatal(e)
 	}
-	for _, want := range []string{"画外音旁白台词", "分镜与多场景参考图（严格 3–4 张不同场景图，不支持单张）", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "转场方式", "用商品原图"} {
+	for _, want := range []string{"画外音旁白台词", "分镜图，必须 3–4 张，不能只用一张", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "转场方式", "用商品原图"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step2 missing %q", want)
 		}

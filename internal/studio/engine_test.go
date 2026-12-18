@@ -1235,3 +1235,41 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected AudioModeKeepVideo for native_voiceover, got %q", got)
 	}
 }
+
+func TestRequireAndKeyTellTheUserWhatToDo(t *testing.T) {
+	s, e := New(t.TempDir(), &memoryVault{values: map[string]string{}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, err := s.Key("DASHSCOPE_API_KEY")
+	if err == nil || !strings.Contains(err.Error(), "阿里百炼") || strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
+		t.Fatalf("key error should name the vendor: %v", err)
+	}
+	ref, err := s.Create("说明测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := p.Script[0]
+	_, err = p.Require(shot, "audio", true)
+	if err == nil || !strings.Contains(err.Error(), "配音还没准备好") || strings.Contains(err.Error(), "audio") {
+		t.Fatalf("require error should explain the missing step: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "voice.wav")
+	if err = os.WriteFile(path, []byte("wav"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.Put(Str(shot["id"]), "audio", M{
+		"status": "ready", "path": path, "sha256": Hash(path), "fingerprint": p.Fingerprint(shot, "audio"),
+	})
+	_, err = p.Require(shot, "audio", true)
+	if err == nil || !strings.Contains(err.Error(), "请先在右侧预览配音") {
+		t.Fatalf("unreviewed audio should say to preview it: %v", err)
+	}
+	if _, err = p.Require(shot, "audio", false); err != nil {
+		t.Fatal(err)
+	}
+}

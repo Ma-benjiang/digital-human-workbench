@@ -129,37 +129,39 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) header(c *ui.Context) {
-	ui.Row(c).Padding(12, 20).Gap(16).AlignItems(ui.Center).
-		Background(colorCard).BorderWidth(0, 0, 1, 0).BorderColor(colorBorder).Children(func() {
+	ui.Row(c).Padding(10, 20).Gap(16).AlignItems(ui.Center).
+		Background(colorCard).BorderWidth(0, 0, 1, 0).BorderColor(hairline(c)).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			if logo := a.appLogo(); logo != nil {
-				ui.Image(c, logo).Size(36, 36).Fit(ui.Contain).Label("数字人口播工作台Logo")
+				ui.Image(c, logo).Size(28, 28).Fit(ui.Contain).Radius(7).Label("数字人口播工作台Logo")
 			} else {
-				ui.Box(c).Size(34, 34).Radius(10).Background(colorAccent).Center().Children(func() {
-					ui.Icon(c, iconVideo).FontSize(17).TextColor(ui.RGB(255, 255, 255))
+				ui.Box(c).Size(28, 28).Radius(7).Background(colorAccent).Center().Children(func() {
+					ui.Icon(c, iconVideo).FontSize(px(c, 15)).TextColor(colorOnAccent)
 				})
 			}
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "数字人口播工作台").FontSize(17).Bold().SingleLine()
-					headerMode := "15秒普通口播"
-					if a.isBroll() {
-						headerMode = "15秒旁白带货"
-					}
-					statusPill(c, headerMode, "accent")
-				})
-			})
+			ui.Text(c, "数字人口播工作台").FontSize(px(c, 15)).FontWeight(600).SingleLine()
+			if a.project != nil {
+				headerMode := "真人口播"
+				if a.isBroll() {
+					headerMode = "不出镜旁白"
+				}
+				statusPill(c, headerMode, "accent")
+			}
 		})
+		keyBadge := ""
+		if !a.anyKeyConfigured() {
+			keyBadge = "待设置"
+		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			navPill(c, iconVideo, "开始创作", a.tab == "开始创作", false, false, func() { a.tab = "开始创作" })
-			navPill(c, iconKey, "账号设置", a.tab == "账号设置", !a.anyKeyConfigured(), false, func() { a.tab = "账号设置" })
-			navPill(c, iconList, "任务记录", a.tab == "任务记录", false, a.store.Busy(), func() { a.tab = "任务记录" })
+			navPill(c, iconVideo, "开始创作", a.tab == "开始创作", "", false, func() { a.tab = "开始创作" })
+			navPill(c, iconKey, "账号设置", a.tab == "账号设置", keyBadge, false, func() { a.tab = "账号设置" })
+			navPill(c, iconList, "任务记录", a.tab == "任务记录", "", a.store.Busy(), func() { a.tab = "任务记录" })
 		})
 		ui.Spacer(c)
 		if a.store.Busy() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(5, 12).Radius(999).Background(colorAccentSoft).Children(func() {
-				ui.Spinner(c).Size(14, 14)
-				ui.Text(c, "制作中…").FontSize(12).FontWeight(600).TextColor(colorAccent).SingleLine()
+				busyMark(c, 13, "正在制作")
+				ui.Text(c, "制作中").FontSize(px(c, 13)).FontWeight(400).TextColor(colorAccent).SingleLine()
 			})
 		}
 		if a.dirty {
@@ -168,43 +170,64 @@ func (a *app) header(c *ui.Context) {
 	})
 }
 
+func messageColor(c *ui.Context, msg string) ui.Color {
+	if msg == "" || msg == "素材和项目都在这台电脑上" {
+		return textMuted(c)
+	}
+	for _, s := range []string{"失败", "错误", "无法", "无效", "找不到"} {
+		if strings.Contains(msg, s) {
+			return colorDanger
+		}
+	}
+	for _, s := range []string{"请先", "请填写", "还没", "未完成", "不能", "尚未", "占位", "待确认"} {
+		if strings.Contains(msg, s) {
+			return colorWarning
+		}
+	}
+	return colorText
+}
+
 func (a *app) footer(c *ui.Context) {
 	ui.Row(c).Padding(8, 20).Gap(10).AlignItems(ui.Center).
-		Background(colorCard).BorderWidth(1, 0, 0, 0).BorderColor(colorBorder).Children(func() {
+		Background(colorCanvas).Children(func() {
 		msg := a.message
 		if msg == "" {
-			msg = "素材与项目保存在本机 · API Key 保存在系统安全区，仅支持阿里百炼 / MiniMax / 字节火山引擎"
+			msg = "素材和项目都在这台电脑上"
 		}
-		ui.Text(c, msg).FontSize(12).TextColor(colorTextMuted).Grow(1).SingleLine().Ellipsis("…")
+		idle := msg == "素材和项目都在这台电脑上"
+		el := ui.Text(c, msg).FontWeight(400).TextColor(messageColor(c, msg)).Grow(1)
+		if idle {
+			el.FontSize(px(c, 12)).SingleLine().Ellipsis("…")
+		} else {
+			el.FontSize(px(c, 13)).MaxLines(3)
+		}
 		if a.dirty {
-			statusPill(c, "有未保存修改", "warning")
+			statusPill(c, "未保存", "warning")
 		}
 	})
 }
 
 func (a *app) sidebar(c *ui.Context) {
-	ui.Column(c).Width(252).FillHeight().Padding(14).Gap(10).
-		Background(colorCard).BorderWidth(0, 1, 0, 0).BorderColor(colorBorder).Children(func() {
+	ui.Column(c).Width(268).FillHeight().Padding(16, 14).Gap(12).
+		Background(colorCard).BorderWidth(0, 1, 0, 0).BorderColor(hairline(c)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Text(c, "我的项目").FontSize(13).Bold().TextColor(colorTextMuted).Grow(1)
+			ui.Text(c, "项目").FontSize(px(c, 12)).FontWeight(600).TextColor(textMuted(c)).Grow(1)
+			if a.project != nil && a.projectID != "" {
+				dangerButton(c, "删除项目", a.busy(), func() { a.deleteProject(a.projectID) })
+			}
 			ui.Button(c, "导入").Disabled(a.busy()).Padding(4, 10).OnClick(a.importProject)
 		})
-		ui.Row(c).Gap(6).FillWidth().Children(func() {
-			iconButton(c, iconPlus, "新建项目", true, a.busy(), func() {
-				a.modalName = ""
-				a.modalMode = providers.ModeTalkingHead
-				a.newModal = true
-			}).Grow(1)
-			ui.Button(c, "删除项目").Disabled(a.busy() || a.project == nil || a.projectID == "").OnClick(func() {
-				a.deleteProject(a.projectID)
-			})
-		})
+		iconButton(c, iconPlus, "新建项目", true, a.busy(), func() {
+			a.modalName = ""
+			a.modalMode = providers.ModeTalkingHead
+			a.newModal = true
+		}).FillWidth()
 		ui.Scroll(c.Key("project-list")).Height(152).Gap(5).Children(func() {
 			for _, ref := range a.refs {
 				active := ref.ID == a.projectID
 				bg := colorSubCard
 				fg := colorText
-				border := colorBorder
+				border := hairline(c)
 				if active {
 					bg = colorAccentSoft
 					fg = colorAccent
@@ -218,18 +241,21 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 				b.Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-						ui.Icon(c, iconFolder).FontSize(14).TextColor(fg)
-						ui.Text(c, ref.Name).FontSize(13).FontWeight(600).TextColor(fg).Grow(1).SingleLine().Ellipsis("…")
+						ui.Icon(c, iconFolder).FontSize(px(c, 14)).TextColor(fg)
+						ui.Text(c, ref.Name).FontSize(px(c, 13)).FontWeight(600).TextColor(fg).Grow(1).SingleLine().Ellipsis("…")
 					})
 				})
 			}
 			if len(a.refs) == 0 {
-				ui.Text(c, "暂无项目，点击上方新建或从右侧开始创建").FontSize(12).TextColor(colorTextMuted)
+				ui.Text(c, "还没有项目").FontSize(px(c, 13)).FontWeight(400).TextColor(textMuted(c)).LineHeight(1.43)
 			}
 		})
 		ui.Divider(c)
 		ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Text(c, "视频列表").FontSize(13).Bold().TextColor(colorTextMuted).Grow(1)
+			ui.Text(c, "视频").FontSize(px(c, 12)).FontWeight(600).TextColor(textMuted(c)).Grow(1)
+			if a.project != nil && a.shotID != "" {
+				dangerButton(c, "删除当前", a.busy(), func() { a.deleteShot(a.shotID) })
+			}
 			if a.project != nil {
 				statusPill(c, fmt.Sprintf("%d 条", len(a.project.Script)), "muted")
 			}
@@ -241,7 +267,7 @@ func (a *app) sidebar(c *ui.Context) {
 					active := id == a.shotID
 					badgeText, badgeKind := a.shotSummaryBadge(id)
 					bg := colorSubCard
-					border := colorBorder
+					border := hairline(c)
 					titleColor := colorText
 					if active {
 						bg = colorAccentSoft
@@ -261,11 +287,11 @@ func (a *app) sidebar(c *ui.Context) {
 					b.Children(func() {
 						ui.Column(c).Gap(4).FillWidth().Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-								ui.Text(c, fmt.Sprintf("%02d", i+1)).FontSize(11).Bold().TextColor(titleColor)
-								ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(titleColor).Grow(1).SingleLine().Ellipsis("…")
+								ui.Text(c, fmt.Sprintf("%02d", i+1)).FontSize(px(c, 13)).Bold().TextColor(titleColor)
+								ui.Text(c, title).FontSize(px(c, 13)).FontWeight(600).TextColor(titleColor).Grow(1).SingleLine().Ellipsis("…")
 							})
 							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-								ui.Text(c, truncateRunes(studio.Str(shot["t"]), 12)).FontSize(11).TextColor(colorTextMuted).Grow(1).SingleLine().Ellipsis("…")
+								ui.Text(c, truncateRunes(studio.Str(shot["t"]), 12)).FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1).SingleLine().Ellipsis("…")
 								statusPill(c, badgeText, badgeKind)
 							})
 						})
@@ -273,37 +299,32 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c).Gap(6).FillWidth().Children(func() {
-			addLabel := "新增口播"
-			if a.isBroll() {
-				addLabel = "新增条目"
+		addLabel := "新增口播"
+		if a.isBroll() {
+			addLabel = "新增条目"
+		}
+		iconButton(c, iconPlus, addLabel, false, a.busy() || a.project == nil, func() {
+			if !a.save() {
+				return
 			}
-			iconButton(c, iconPlus, addLabel, false, a.busy() || a.project == nil, func() {
-				if !a.save() {
-					return
-				}
-				id := fmt.Sprintf("s%d", time.Now().UnixNano())
-				shot := studio.M{
-					"id":     id,
-					"title":  "新口播",
-					"t":      "请填写本条口播文案。",
-					"scene":  "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。",
-					"motion": "自然眨眼、轻微点头、小幅手势。",
-				}
-				if a.isBroll() {
-					shot = studio.DefaultBrollShot(id, "新旁白带货")
-				}
-				if e := a.store.SaveScene(a.projectID, shot); e != nil {
-					a.message = e.Error()
-					return
-				}
-				a.selectShot(id)
-				a.step = 1
-			}).Grow(1)
-			ui.Button(c, "删除当前").Disabled(a.busy() || a.project == nil || a.shotID == "").OnClick(func() {
-				a.deleteShot(a.shotID)
-			})
-		})
+			id := fmt.Sprintf("s%d", time.Now().UnixNano())
+			shot := studio.M{
+				"id":     id,
+				"title":  "新口播",
+				"t":      "请填写本条口播文案。",
+				"scene":  "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。",
+				"motion": "自然眨眼、轻微点头、小幅手势。",
+			}
+			if a.isBroll() {
+				shot = studio.DefaultBrollShot(id, "新旁白带货")
+			}
+			if e := a.store.SaveScene(a.projectID, shot); e != nil {
+				a.message = e.Error()
+				return
+			}
+			a.selectShot(id)
+			a.step = 1
+		}).FillWidth()
 	})
 }
 
@@ -377,9 +398,9 @@ func (a *app) shotSummaryBadge(id string) (string, string) {
 func (a *app) newProjectModal(c *ui.Context) {
 	ui.Modal(c, &a.newModal, func() {
 		curMode := providers.NormalizeMode(a.modalMode)
-		ui.Column(c).Width(520).Gap(14).Children(func() {
-			ui.Text(c, "新建项目").FontSize(20).Bold()
-			ui.Text(c, "给项目起个名字，选择一种创作模式。项目创建后不可切换模式。").FontSize(13).TextColor(colorTextMuted)
+		ui.Column(c).Width(560).Gap(16).Children(func() {
+			ui.Text(c, "新建项目").FontSize(px(c, 28)).FontWeight(600).LineHeight(1.15)
+			ui.Text(c, "起个名字，选一种做法。创建之后不能改模式。").FontSize(px(c, 15)).FontWeight(400).TextColor(textMuted(c)).LineHeight(1.47)
 			ui.Field(c, "项目名称", func() {
 				placeholder := "比如：春季好物口播带货"
 				if curMode == providers.ModeVoiceoverBroll {
@@ -387,7 +408,7 @@ func (a *app) newProjectModal(c *ui.Context) {
 				}
 				ui.TextInput(c, &a.modalName).AutoFocus().Placeholder(placeholder).FillWidth()
 			}).FillWidth()
-			ui.Text(c, "创作模式").FontSize(13).Bold()
+			ui.Text(c, "做法").FontSize(px(c, 12)).FontWeight(600).TextColor(textMuted(c))
 			ui.Row(c).Gap(10).FillWidth().Children(func() {
 				for _, opt := range []struct {
 					mode, title, desc string
@@ -397,51 +418,38 @@ func (a *app) newProjectModal(c *ui.Context) {
 				} {
 					selected := curMode == opt.mode
 					bg := colorSubCard
-					border := colorBorder
+					border := hairline(c)
 					titleCol := colorText
 					if selected {
 						bg = colorAccentSoft
 						border = colorAccent
 						titleCol = colorAccent
 					}
-					b := ui.ButtonBase(c.Key("modal-mode-"+opt.mode)).Label(opt.title).Grow(1).Padding(12).Radius(12).
+					b := ui.ButtonBase(c.Key("modal-mode-"+opt.mode)).Label(opt.title).Grow(1).Padding(14).Radius(8).
 						Background(bg).Border(1, border).Cursor(ui.CursorPointer).OnClick(func() { a.modalMode = opt.mode })
+					if !selected && b.Hovered() {
+						b.Background(colorCanvas)
+					}
 					b.Children(func() {
-						ui.Column(c).Gap(4).FillWidth().Children(func() {
+						ui.Column(c).Gap(6).FillWidth().Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-								ui.Text(c, opt.title).FontSize(14).Bold().TextColor(titleCol).Grow(1)
+								ui.Text(c, opt.title).FontSize(px(c, 15)).FontWeight(600).TextColor(titleCol).Grow(1)
 								if selected {
 									statusPill(c, "已选", "accent")
 								}
 							})
-							ui.Text(c, opt.desc).FontSize(11).TextColor(colorTextMuted).LineHeight(1.4)
+							ui.Text(c, opt.desc).FontSize(px(c, 13)).FontWeight(400).TextColor(textMuted(c)).LineHeight(1.43)
 						})
 					})
 				}
 			})
-			if curMode == providers.ModeTalkingHead {
-				ui.Column(c).FillWidth().Padding(14).Gap(8).Radius(12).
-					Background(colorAccentSoft).Border(1, colorAccentBorder).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconSparkles).FontSize(16).TextColor(colorAccent)
-						ui.Text(c, "创建真人口播项目").Bold().TextColor(colorAccent)
-					})
-					ui.Text(c, "上传主播正面照、参考录音（或已有音色 ID）和商品图，生成 15 秒对口型带货视频。").FontSize(12).TextColor(colorTextMuted)
-					iconButton(c, iconPlus, "创建空白项目", true, a.busy(), a.addProject)
-				})
-			} else {
-				ui.Column(c).FillWidth().Padding(14).Gap(8).Radius(12).
-					Background(colorAccentSoft).Border(1, colorAccentBorder).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconSparkles).FontSize(16).TextColor(colorAccent)
-						ui.Text(c, "创建不出镜旁白带货项目").Bold().TextColor(colorAccent)
-					})
-					ui.Text(c, "上传商品图和旁白录音/音色（可选上传沉默佩戴模特图），生成 3–4 张不同场景分镜图与 15 秒旁白成片，不支持单张场景图。").FontSize(12).TextColor(colorTextMuted)
-					iconButton(c, iconPlus, "创建旁白带货项目", true, a.busy(), a.addProject)
-				})
-			}
-			ui.Row(c).Justify(ui.End).FillWidth().Children(func() {
+			ui.Row(c).Gap(8).Justify(ui.End).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Button(c, "取消").OnClick(func() { a.newModal = false })
+				if curMode == providers.ModeTalkingHead {
+					iconButton(c, iconPlus, "创建空白项目", true, a.busy(), a.addProject)
+				} else {
+					iconButton(c, iconPlus, "创建旁白带货项目", true, a.busy(), a.addProject)
+				}
 			})
 		})
 	})
@@ -455,6 +463,22 @@ func (a *app) isPreviewingRecord(stage string, r studio.M) bool {
 		return true
 	}
 	return stage == "video" && studio.Str(r["preview_path"]) != "" && a.previewPath == studio.Str(r["preview_path"])
+}
+
+func (a *app) previewReady(stage string, r studio.M) bool {
+	if !a.isPreviewingRecord(stage, r) {
+		return false
+	}
+	switch {
+	case studio.IsImageStage(stage):
+		return a.bitmap != nil
+	case stage == "audio":
+		return a.sound != nil
+	case stage == "video":
+		return a.player != nil && a.player.Ready() && a.player.Err() == nil
+	default:
+		return true
+	}
 }
 
 func (a *app) review(stage string, accepted bool) {
@@ -494,11 +518,19 @@ func (a *app) unlock(stage string) {
 	}, nil)
 }
 
+func stageHeight(c *ui.Context) float32 {
+	_, h := c.Size()
+	if h > 0 && h < 860 {
+		return 240
+	}
+	return 420
+}
+
 func (a *app) preview(c *ui.Context) {
-	ui.Column(c).Width(340).FillHeight().Padding(16).Gap(12).
-		Background(colorCard).BorderWidth(0, 0, 0, 1).BorderColor(colorBorder).Children(func() {
+	ui.Column(c).Width(360).FillHeight().Padding(20, 16).Gap(12).
+		Background(colorCard).BorderWidth(0, 0, 0, 1).BorderColor(hairline(c)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Text(c, "产物预览").FontSize(16).Bold().Grow(1)
+			ui.Text(c, "产物预览").FontSize(px(c, 17)).FontWeight(600).Grow(1)
 			if a.project != nil && a.shotID != "" && a.previewStage != "" {
 				st := a.statuses[a.shotID][a.previewStage]
 				if st == "ready" && studio.Bool(studio.Obj(a.project.Record(a.shotID, a.previewStage)["review"])["accepted"]) {
@@ -539,27 +571,35 @@ func (a *app) preview(c *ui.Context) {
 				}
 			})
 		}
-		ui.Column(c).FillWidth().Height(400).Radius(16).Background(colorPreviewBg).Center().Padding(8).Children(func() {
+		ui.Column(c).FillWidth().Height(stageHeight(c)).Radius(18).Background(colorPreviewBg).Center().Padding(10).
+			Shadow(3, 5, 30, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
 			switch {
 			case a.bitmap != nil:
 				ui.Image(c, a.bitmap).Fill().Fit(ui.Contain).Radius(12).Label("场景图预览")
 			case a.player != nil:
 				ui.Video(c, a.player).Fill().Fit(ui.Contain).Radius(12).Label("口播视频预览")
 			case a.sound != nil:
+				if a.sound.Playing() && !c.Preferences().ReduceMotion {
+					c.After(200 * time.Millisecond)
+				} else if a.sound.Playing() {
+					c.After(time.Second)
+				}
 				ui.Column(c).Center().Gap(14).Padding(20).Children(func() {
 					ui.Box(c).Size(64, 64).Radius(32).Background(colorAccent).Center().Children(func() {
-						ui.Icon(c, iconMic).FontSize(28).TextColor(ui.RGB(255, 255, 255))
+						ui.Icon(c, iconMic).FontSize(px(c, 26)).TextColor(colorOnAccent)
 					})
-					ui.Text(c, fmt.Sprintf("配音时长 %.2f 秒", a.sound.Duration().Seconds())).FontSize(16).Bold().TextColor(ui.RGB(255, 255, 255))
+					ui.Text(c, fmt.Sprintf("配音时长 %.2f 秒", a.sound.Duration().Seconds())).FontSize(px(c, 17)).FontWeight(600).TextColor(colorOnAccent)
 					ui.Row(c).Gap(10).Children(func() {
 						iconButton(c, iconPlay, "播放配音", true, false, func() { a.sound.Play() })
 						iconButton(c, iconPause, "暂停配音", false, false, func() { a.sound.Pause() })
 					})
 				})
 			default:
-				ui.Column(c).Center().Gap(8).Padding(20).Children(func() {
-					ui.Icon(c, iconImage).FontSize(28).TextColor(colorTextMuted)
-					ui.Text(c, "点击左侧「预览」或生成产物后\n画面会显示在这里").FontSize(12).TextColor(ui.Hex("#94A3B8")).TextAlign(ui.Center)
+				ui.Column(c).Center().Gap(12).Padding(28).Children(func() {
+					ui.Box(c).Size(56, 56).Radius(28).Background(ui.Hex("#2C2C2E")).Center().Children(func() {
+						ui.Icon(c, iconVideo).FontSize(px(c, 24)).TextColor(ui.Hex("#F5F5F7"))
+					})
+					ui.Text(c, "做好的画面会出现在这里").FontSize(px(c, 15)).FontWeight(400).TextColor(ui.Hex("#CCCCCC")).TextAlign(ui.Center).LineHeight(1.4)
 				})
 			}
 		})
@@ -584,15 +624,27 @@ func (a *app) preview(c *ui.Context) {
 				ui.Button(c, "重头播放").OnClick(func() { a.player.Seek(0); a.player.Play() })
 				ui.Spacer(c)
 				pos := a.player.Position().Seconds()
-				ui.Text(c, fmt.Sprintf("%.1f / %.1f 秒", pos, a.player.Duration().Seconds())).FontSize(11).TextColor(colorTextMuted)
+				ui.Text(c, fmt.Sprintf("%.1f / %.1f 秒", pos, a.player.Duration().Seconds())).FontSize(px(c, 13)).TextColor(textMuted(c))
 			})
 			pos := a.player.Position().Seconds()
 			if ui.Slider(c, &pos, 0, max(a.player.Duration().Seconds(), 0.1)).FillWidth().Label("视频播放位置").Changed() {
 				a.player.Seek(time.Duration(pos * float64(time.Second)))
 			}
 		}
+		if a.sound != nil {
+			pos := a.sound.Position().Seconds()
+			dur := a.sound.Duration().Seconds()
+			ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Button(c, "重头播放").OnClick(func() { a.sound.Seek(0); a.sound.Play() })
+				ui.Spacer(c)
+				ui.Text(c, fmt.Sprintf("%.1f / %.1f 秒", pos, dur)).FontSize(px(c, 13)).TextColor(textMuted(c))
+			})
+			if ui.Slider(c, &pos, 0, max(dur, 0.1)).FillWidth().Label("配音播放位置").Changed() {
+				a.sound.Seek(time.Duration(pos * float64(time.Second)))
+			}
+		}
 		if a.previewError != "" {
-			ui.Text(c, a.previewError).FontSize(12).TextColor(colorTextMuted)
+			ui.Text(c, a.previewError).FontSize(px(c, 13)).TextColor(colorWarning)
 		}
 		if a.project != nil && a.shotID != "" && a.previewStage != "" && a.previewStage != "export" {
 			r := a.project.Record(a.shotID, a.previewStage)
@@ -608,18 +660,18 @@ func (a *app) preview(c *ui.Context) {
 		}
 		if a.previewPath != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Text(c, filepath.Base(a.previewPath)).FontSize(11).TextColor(colorTextMuted).Grow(1).SingleLine().Ellipsis("…")
+				ui.Text(c, filepath.Base(a.previewPath)).FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1).SingleLine().Ellipsis("…")
 				ui.Button(c, "打开所在文件夹").Padding(4, 10).OnClick(func() { mygo.Shell.ShowItemInFolder(a.previewPath) })
 			})
 		}
 		ui.Divider(c)
 		softCard(c).Children(func() {
-			ui.Text(c, "验收小贴士").FontSize(12).Bold()
+			ui.Text(c, "看这三处").FontSize(px(c, 14)).FontWeight(600)
 			tip := "1. 主播五官、服装和商品外观自然一致\n2. 台词完整无漏词，声音像本人\n3. 开头、中间、结尾口型都贴合说话节奏"
 			if a.isBroll() {
 				tip = "1. 3–4 张分镜图场景各异，且无人物张嘴对着镜头说话\n2. 旁白配音吐字清晰完整，商品名称和卖点准确\n3. 画面切换与转场自然流畅，配音与环境声比例舒适"
 			}
-			ui.Text(c, tip).FontSize(11).TextColor(colorTextMuted).LineHeight(1.5)
+			ui.Text(c, tip).FontSize(px(c, 13)).TextColor(textMuted(c)).LineHeight(1.5)
 		})
 	})
 }

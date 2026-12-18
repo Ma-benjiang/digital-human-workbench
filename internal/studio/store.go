@@ -76,6 +76,54 @@ func Obj(v any) M {
 	}
 	return M{}
 }
+
+// IsPlaceholderScript reports the untouched starter line, which is an instruction, not a script.
+func IsPlaceholderScript(s string) bool {
+	switch strings.TrimSpace(s) {
+	case "", "请填写本条口播文案。", "请填写本条画外音旁白文案。":
+		return true
+	default:
+		return false
+	}
+}
+
+// StageTitle is the name shown when a stage blocks the next action.
+func StageTitle(stage string) string {
+	switch stage {
+	case "text":
+		return "文案"
+	case "enroll":
+		return "音色"
+	case "image":
+		return "场景图"
+	case "image_2":
+		return "第 2 张分镜图"
+	case "image_3":
+		return "第 3 张分镜图"
+	case "image_4":
+		return "第 4 张分镜图"
+	case "storyboard_images":
+		return "分镜图"
+	case "audio":
+		return "配音"
+	case "video":
+		return "视频"
+	case "export":
+		return "成片"
+	default:
+		return "这一步"
+	}
+}
+
+func KeyLabel(k string) string {
+	for i, name := range KeyNames {
+		if name == k {
+			return KeyLabels[i]
+		}
+	}
+	return k
+}
+
 func Str(v any) string {
 	if v == nil {
 		return ""
@@ -241,7 +289,7 @@ func (s *Store) Key(k string) (string, error) {
 	if v := s.keys[k]; v != "" {
 		return v, nil
 	}
-	return "", fmt.Errorf("请先在「账号设置」配置 %s", k)
+	return "", fmt.Errorf("请先在「账号设置」保存%s的 API Key", KeyLabel(k))
 }
 func (s *Store) HasKey(k string) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.keys[k] != "" }
 func (s *Store) SaveKey(k, v string) error {
@@ -855,15 +903,19 @@ func (p *Project) FingerprintMatches(shot M, stage, saved string) bool {
 	return saved != "" && saved == p.Fingerprint(shot, stage)
 }
 func (p *Project) Require(shot M, stage string, approved bool) (M, error) {
+	label := StageTitle(stage)
 	r := p.Record(Str(shot["id"]), stage)
+	if r["status"] == "ready" && !p.FingerprintMatches(shot, stage, Str(r["fingerprint"])) {
+		return nil, fmt.Errorf("%s的内容已经改过，需要重新生成，并在右侧再确认一次", label)
+	}
 	if r["status"] != "ready" || !p.FingerprintMatches(shot, stage, Str(r["fingerprint"])) {
-		return nil, fmt.Errorf("%s 尚未就绪或输入已变化", stage)
+		return nil, fmt.Errorf("%s还没准备好。请先生成，在右侧看清或听清后再确认通过", label)
 	}
 	if Hash(Str(r["path"])) != Str(r["sha256"]) || !Exists(Str(r["path"])) {
-		return nil, errors.New("产物文件丢失或已变化，请恢复后重新审核")
+		return nil, fmt.Errorf("%s的文件找不到了，请重新生成后再确认", label)
 	}
 	if approved && !Bool(Obj(r["review"])["accepted"]) {
-		return nil, fmt.Errorf("请先审核 %s", stage)
+		return nil, fmt.Errorf("请先在右侧预览%s，确认通过后再继续", label)
 	}
 	return r, nil
 }

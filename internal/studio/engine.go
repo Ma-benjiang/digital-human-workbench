@@ -156,7 +156,7 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 			for i := range sb {
 				im, err := p.Require(shot, ImageStageKey(i), true)
 				if err != nil {
-					return in, fmt.Errorf("镜 %d %v", i+1, err)
+					return in, err
 				}
 				imgs = append(imgs, Str(im["path"]))
 			}
@@ -173,6 +173,94 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 		}
 	}
 	return in, nil
+}
+
+// Check reports why a generation cannot start, without creating a task or contacting a provider.
+func (e *Engine) Check(project, stage string, ids []string, count int, force bool) error {
+	p, err := e.Store.Load(project)
+	if err != nil {
+		return err
+	}
+	return e.preflight(p, stage, normalizeStageIDs(stage, ids), count, force, false)
+}
+
+func normalizeStageIDs(stage string, ids []string) []string {
+	if stage == "text" || stage == "enroll" {
+		return []string{"project"}
+	}
+	return ids
+}
+
+func (e *Engine) preflight(p *Project, stage string, ids []string, count int, force, resume bool) error {
+	if len(ids) == 0 || ids[0] == "" {
+		return errors.New("请先在左侧选择一条视频")
+	}
+	if stage != "text" && stage != "enroll" && len(ids) > 1 {
+		return errors.New("当前仅支持单条生成，不支持批量提交")
+	}
+	if resume {
+		return nil
+	}
+	return e.checkInputs(p, stage, ids, count, force)
+}
+
+func (e *Engine) checkInputs(p *Project, stage string, ids []string, count int, force bool) error {
+	s := e.Store
+	if stage == "storyboard_images" {
+		toGen := 0
+		for _, id := range ids {
+			shot, er := p.Find(id)
+			if er != nil {
+				return er
+			}
+			for i := range p.ShotStoryboard(shot) {
+				stKey := ImageStageKey(i)
+				r := p.StageRecord(id, stKey)
+				if contains([]string{"pending", "submitting", "uncertain", "download_failed"}, Str(r["status"])) {
+					return errors.New("有提交还没确认结果。请先恢复已有任务，不要重新生成，以免重复扣费")
+				}
+				if !force {
+					if _, ok := p.Require(shot, stKey, false); ok == nil {
+						continue
+					}
+				}
+				toGen++
+				in, er := p.Input(id, stKey, 0)
+				if er != nil {
+					return er
+				}
+				key, er := s.Key(providers.KeyFor("image", in.Provider))
+				if er != nil {
+					return er
+				}
+				if er = e.Factory(in.Provider, in.Config, key).Validate(in); er != nil {
+					return er
+				}
+			}
+		}
+		if !force && toGen == 0 {
+			return errors.New("全部分镜场景图均已就绪")
+		}
+		return nil
+	}
+	for _, id := range ids {
+		r := p.StageRecord(id, stage)
+		if stage != "text" && contains([]string{"pending", "submitting", "uncertain", "download_failed"}, Str(r["status"])) {
+			return errors.New("有提交还没确认结果。请先恢复已有任务，不要重新生成，以免重复扣费")
+		}
+		in, er := p.Input(id, stage, count)
+		if er != nil {
+			return er
+		}
+		key, er := s.Key(providers.KeyFor(BaseProviderStage(stage), in.Provider))
+		if er != nil {
+			return er
+		}
+		if er = e.Factory(in.Provider, in.Config, key).Validate(in); er != nil {
+			return er
+		}
+	}
+	return nil
 }
 func (e *Engine) notify() { e.Store.Notify() }
 func (e *Engine) saveJob(j Job) error {
@@ -211,82 +299,10 @@ func (e *Engine) Start(project, stage string, ids []string, count int, force, re
 		reset()
 		return err
 	}
-	if stage == "text" || stage == "enroll" {
-		ids = []string{"project"}
-	}
-	if len(ids) == 0 {
+	ids = normalizeStageIDs(stage, ids)
+	if err = e.preflight(p, stage, ids, count, force, resume); err != nil {
 		reset()
-		return errors.New("请选择口播条目")
-	}
-	if stage != "text" && stage != "enroll" && len(ids) > 1 {
-		reset()
-		return errors.New("当前仅支持单条生成，不支持批量提交")
-	}
-	if !resume {
-		if stage == "storyboard_images" {
-			toGen := 0
-			for _, id := range ids {
-				shot, er := p.Find(id)
-				if er != nil {
-					reset()
-					return er
-				}
-				for i := range p.ShotStoryboard(shot) {
-					stKey := ImageStageKey(i)
-					r := p.StageRecord(id, stKey)
-					if contains([]string{"pending", "submitting", "uncertain", "download_failed"}, Str(r["status"])) {
-						reset()
-						return errors.New("存在未解决的提交，请恢复已有任务，不要重新生成")
-					}
-					if !force {
-						if _, ok := p.Require(shot, stKey, false); ok == nil {
-							continue
-						}
-					}
-					toGen++
-					in, er := p.Input(id, stKey, 0)
-					if er != nil {
-						reset()
-						return er
-					}
-					key, er := s.Key(providers.KeyFor("image", in.Provider))
-					if er != nil {
-						reset()
-						return er
-					}
-					if er = e.Factory(in.Provider, in.Config, key).Validate(in); er != nil {
-						reset()
-						return er
-					}
-				}
-			}
-			if !force && toGen == 0 {
-				reset()
-				return errors.New("全部分镜场景图均已就绪")
-			}
-		} else {
-			for _, id := range ids {
-				r := p.StageRecord(id, stage)
-				if stage != "text" && contains([]string{"pending", "submitting", "uncertain", "download_failed"}, Str(r["status"])) {
-					reset()
-					return errors.New("存在未解决的提交，请恢复已有任务，不要重新生成")
-				}
-				in, er := p.Input(id, stage, count)
-				if er != nil {
-					reset()
-					return er
-				}
-				key, er := s.Key(providers.KeyFor(BaseProviderStage(stage), in.Provider))
-				if er != nil {
-					reset()
-					return er
-				}
-				if er = e.Factory(in.Provider, in.Config, key).Validate(in); er != nil {
-					reset()
-					return er
-				}
-			}
-		}
+		return err
 	}
 	j := Job{ID: fmt.Sprint(time.Now().UnixNano()), Project: project, Stage: stage, IDs: append([]string(nil), ids...), Status: "queued", Started: time.Now(), Force: force, Resume: resume, Count: count}
 	if err = e.saveJob(j); err != nil {
