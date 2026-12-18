@@ -39,7 +39,7 @@ type app struct {
 	candidates                           []studio.M
 	statuses                             map[string]map[string]string
 	projectID, shotID, tab, previewStage string
-	step, previewTab                     int
+	step, previewTab, storyboardSlot     int
 	showAdvanced, newModal               bool
 	showAllModels                        bool
 	modalName, newName, message          string
@@ -551,6 +551,7 @@ func (a *app) selectShot(id string) {
 	a.stopPreview()
 	a.shotID = id
 	a.shot = nil
+	a.storyboardSlot = 0
 	a.refresh()
 }
 

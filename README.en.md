@@ -70,7 +70,7 @@ A person may wear or hold the product in silence. Prompts keep the lips closed a
 3. **Voice, then video.** Generate the cloned voice and listen to it first. Talking-head audio defaults to 2–15 seconds. Alibaba `wan2.2-s2v` allows up to 20 seconds. Submit the video after the duration and the picture are approved.
 4. **Export.** Choose a folder. With FFmpeg, a lip-sync video can be returned to the original voice, with silence padded at the end. Generative video keeps the model's own soundtrack by default. Voiceover mode mixes the clear narration with the attenuated ambience. You can also save the provider file as-is.
 
-Subtitles are the whole script, without per-word timing. Lip sync needs a person to check it. Replacing the audio track does not repair a wrong mouth.
+Exports do not burn in subtitles. Lip sync needs a person to check it. Replacing the audio track does not repair a wrong mouth.
 
 ## Quick start
 

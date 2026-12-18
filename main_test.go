@@ -465,10 +465,19 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	if e = tt.Click("写旁白与配分镜"); e != nil {
 		t.Fatal(e)
 	}
-	for _, want := range []string{"画外音旁白台词", "分镜图，必须 3–4 张，不能只用一张", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "转场方式", "用商品原图"} {
+	for _, want := range []string{"画外音旁白台词", "分镜图，必须 3–4 张，不能只用一张", "一键生成全部分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "用商品原图"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step2 missing %q", want)
 		}
+	}
+	if e = tt.Click("镜 2（3-8s）"); e != nil {
+		t.Fatal(e)
+	}
+	if !tt.HasText("转场方式") {
+		t.Fatal("broll step2 missing 转场方式 on shot 2")
+	}
+	if e = tt.Click("镜 1（0-3s）"); e != nil {
+		t.Fatal(e)
 	}
 
 	// Editing a storyboard field must stay focused/mutable and persist via save().

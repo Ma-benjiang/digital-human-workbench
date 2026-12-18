@@ -433,7 +433,7 @@ func DefaultConfig() M {
 			"aliyun":     M{"model": "wan3.0-video", "base_url": "https://dashscope.aliyuncs.com/api/v1"},
 			"volcengine": M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
 		},
-		"output": M{"template": "plain-916", "duration": 15, "subtitles": false, "disclosure": true},
+		"output": M{"template": "plain-916", "duration": 15, "disclosure": true},
 		"rates":  M{},
 	}
 }

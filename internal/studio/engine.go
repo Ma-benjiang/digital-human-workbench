@@ -609,7 +609,7 @@ func (e *Engine) finish(ctx context.Context, p *Project, j Job, id, stage string
 		if ff := strings.TrimSpace(e.FFmpeg()); ff != "" {
 			if auPath := Str(p.Record(id, "audio")["path"]); Exists(auPath) {
 				previewFile := filepath.Join(p.Work, "assets", id+"-preview-"+j.ID+".mp4")
-				if mixErr := media.ExportWithMode(ctx, ff, file, auPath, previewFile, "", false, media.AudioModeMix); mixErr == nil {
+				if mixErr := media.ExportWithMode(ctx, ff, file, auPath, previewFile, media.AudioModeMix); mixErr == nil {
 					r["preview_path"] = previewFile
 					_ = p.Save()
 				}

@@ -286,9 +286,9 @@ func (a *app) sidebar(c *ui.Context) {
 					}
 					b.Children(func() {
 						ui.Column(c).Gap(4).FillWidth().Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+							ui.Row(c).Gap(6).AlignItems(ui.Start).FillWidth().Children(func() {
 								ui.Text(c, fmt.Sprintf("%02d", i+1)).FontSize(px(c, 13)).Bold().TextColor(titleColor)
-								ui.Text(c, title).FontSize(px(c, 13)).FontWeight(600).TextColor(titleColor).Grow(1).SingleLine().Ellipsis("…")
+								ui.Text(c, title).FontSize(px(c, 13)).FontWeight(600).TextColor(titleColor).Grow(1).MaxLines(2)
 							})
 							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
 								ui.Text(c, truncateRunes(studio.Str(shot["t"]), 12)).FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1).SingleLine().Ellipsis("…")

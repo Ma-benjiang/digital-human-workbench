@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"koubo.workbench/internal/fsutil"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,38 +50,24 @@ func probeHasAudio(ctx context.Context, ffmpeg, file string) bool {
 	return audioStreamRe.Match(info.Bytes())
 }
 
-func formatASSTime(seconds float64) string {
-	if seconds < 0 {
-		seconds = 0
-	}
-	cs := int(math.Round(seconds * 100))
-	h := cs / 360000
-	cs %= 360000
-	m := cs / 6000
-	cs %= 6000
-	s := cs / 100
-	rem := cs % 100
-	return fmt.Sprintf("%d:%02d:%02d.%02d", h, m, s, rem)
-}
-
 // Export keeps the approved voice at its original speed and pads silence to match the video duration.
-func Export(ctx context.Context, ffmpeg, video, audio, destination, text string, subtitles bool) error {
-	return ExportWithMode(ctx, ffmpeg, video, audio, destination, text, subtitles, AudioModeReplaceVoice)
+func Export(ctx context.Context, ffmpeg, video, audio, destination string) error {
+	return ExportWithMode(ctx, ffmpeg, video, audio, destination, AudioModeReplaceVoice)
 }
 
 // ExportWithAudioMode exports the final MP4 either replacing audio with the clean dubbed track
 // or preserving the video model's lip-synced audio track to prevent A/V drift.
-func ExportWithAudioMode(ctx context.Context, ffmpeg, video, audio, destination, text string, subtitles, keepVideoAudio bool) error {
+func ExportWithAudioMode(ctx context.Context, ffmpeg, video, audio, destination string, keepVideoAudio bool) error {
 	mode := AudioModeReplaceVoice
 	if keepVideoAudio {
 		mode = AudioModeKeepVideo
 	}
-	return ExportWithMode(ctx, ffmpeg, video, audio, destination, text, subtitles, mode)
+	return ExportWithMode(ctx, ffmpeg, video, audio, destination, mode)
 }
 
 // ExportWithMode exports the final MP4 combining video and voiceover using the selected AudioMode
 // (replacing with clean voiceover, keeping native video audio, or mixing voiceover over attenuated ambient/BGM).
-func ExportWithMode(ctx context.Context, ffmpeg, video, audio, destination, text string, subtitles bool, mode AudioMode) error {
+func ExportWithMode(ctx context.Context, ffmpeg, video, audio, destination string, mode AudioMode) error {
 	if _, e := Check(ffmpeg); e != nil {
 		return e
 	}
@@ -136,15 +121,6 @@ func ExportWithMode(ctx context.Context, ffmpeg, video, audio, destination, text
 		args = append(args, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-af", "apad=whole_dur="+durArg)
 	}
 	args = append(args, "-t", durArg, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart")
-	if subtitles {
-		// One caption for the complete take. No invented word timestamps.
-		caption := strings.NewReplacer("\\", "\\\\", "{", "\\{", "}", "\\}", "\r", "", "\n", "\\N").Replace(text)
-		ass := "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\nWrapStyle: 0\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,34,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,36,36,90,1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00," + formatASSTime(videoSec) + ",Default,,0,0,0,," + caption + "\n"
-		if e = os.WriteFile(filepath.Join(dir, "caption.ass"), []byte(ass), 0600); e != nil {
-			return e
-		}
-		args = append(args, "-vf", "ass=caption.ass")
-	}
 	args = append(args, "output.mp4")
 	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	cmd.Dir = dir
@@ -154,7 +130,7 @@ func ExportWithMode(ctx context.Context, ffmpeg, video, audio, destination, text
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("导出失败，请确认 FFmpeg 支持 H.264、AAC%s：%s", map[bool]string{true: " 和 ASS 字幕", false: ""}[subtitles], tail(logs.String(), 700))
+		return fmt.Errorf("导出失败，请确认 FFmpeg 支持 H.264 和 AAC：%s", tail(logs.String(), 700))
 	}
 	return fsutil.Replace(filepath.Join(dir, "output.mp4"), destination)
 }

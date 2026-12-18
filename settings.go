@@ -431,7 +431,7 @@ func (a *app) settings(c *ui.Context) {
 					if a.ffStatus.Available {
 						ui.Text(c, "FFmpeg 已就绪（"+a.ffStatus.Source+"）："+a.ffStatus.Path).FontSize(px(c, 12)).TextColor(colorSuccess)
 					} else {
-						ui.Text(c, "未找到可运行的 FFmpeg（用于换回原配音和加字幕）").FontSize(px(c, 12)).TextColor(textMuted(c))
+						ui.Text(c, "未找到可运行的 FFmpeg（用于把清晰配音合成进成片）").FontSize(px(c, 12)).TextColor(textMuted(c))
 					}
 					ui.Row(c).Gap(8).Wrap().Children(func() {
 						ui.Button(c, "重新检测 FFmpeg").Disabled(a.busy()).OnClick(func() {
