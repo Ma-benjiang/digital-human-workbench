@@ -175,6 +175,15 @@ func TestFullFlowReuseReviewAndInvalidation(t *testing.T) {
 		t.Fatal("silently overwrote export")
 	}
 	p, _ = s.Load(ref.ID)
+	if p.DisplayStatus(p.Script[0], "raw_export") != "ready" {
+		t.Fatal("saved original is missing from the export status")
+	}
+	if err := os.Remove(filepath.Join(dest, "s01.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if p.DisplayStatus(p.Script[0], "raw_export") == "ready" {
+		t.Fatal("deleted original is still marked as exported")
+	}
 	second, _ := p.Find("s02")
 	old := Str(p.Record("s02", "audio")["path"])
 	second["t"] = "修改台词"
@@ -1045,6 +1054,60 @@ func TestTextFailureNeverDeadlocksOrBlocksConfig(t *testing.T) {
 	p, _ = s.Load(ref.ID)
 	if len(p.Candidates()) != 3 {
 		t.Fatalf("expected 3 trimmed candidates, got %d", len(p.Candidates()))
+	}
+}
+
+func TestStoryboardRemovalKeepsPicturesWithTheirShots(t *testing.T) {
+	s, _, _ := fixture(t)
+	ref, err := s.CreateWithMode("分镜位置", providers.ModeVoiceoverBroll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture := filepath.Join(t.TempDir(), "detail.jpg")
+	if err = os.WriteFile(picture, []byte("detail"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ImportSceneSlot(ref.ID, "s01", 1, picture); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Review(ref.ID, "s01", "image_2", true); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Put("s01", "image_4", M{"status": "pending", "task_id": "existing"})
+	if err = p.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RemoveStoryboardSlot(ref.ID, "s01", 0); err == nil {
+		t.Fatal("removal would move a pending job")
+	}
+	p.Put("s01", "image_4", M{"status": "ready", "path": picture, "sha256": Hash(picture), "fingerprint": p.Fingerprint(p.Script[0], "image_4")})
+	if err = p.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RemoveStoryboardSlot(ref.ID, "s01", 0); err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Load(ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := p.Script[0]
+	slots := p.ShotStoryboard(shot)
+	if len(slots) != 3 || Str(shot["image_override"]) == "" || slots[0]["image_override"] != shot["image_override"] || len(p.Record("s01", "image_4")) > 0 {
+		t.Fatal("shifted storyboard has stale media references")
+	}
+	if _, err = p.Require(shot, "image", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Require(shot, "image_3", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Require(shot, "image_3", true); err == nil {
+		t.Fatal("moved generated picture was automatically approved")
 	}
 }
 

@@ -3,7 +3,6 @@ package studio
 import "errors"
 
 // Remaining preserves queued work across restarts without silently creating tasks.
-// The UI shows an estimate and asks for the same explicit Generate click.
 func (s *Store) Remaining(j Job) ([]string, error) {
 	p, e := s.Load(j.Project)
 	if e != nil {

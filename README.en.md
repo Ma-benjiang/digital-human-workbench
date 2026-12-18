@@ -44,9 +44,9 @@ If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGE
 | --- | --- |
 | **Local desktop app** | macOS (Apple silicon / Intel) and Windows x64. The UI is native [MyGo](https://github.com/egoist/mygo). Generation calls provider HTTP APIs directly. |
 | **Three providers, one key each** | Alibaba Model Studio, MiniMax, and Volcengine. Each key is stored in the macOS Keychain or Windows Credential Manager. Project files never contain a plaintext key. |
-| **Review before you spend** | Script, image, voice, and video are separate steps. Preview each one and approve it before the next step. |
+| **Review each step** | Edit the script, check each scene, listen to the voice and review the video before export. |
 | **Resume after a restart** | The cloud task ID is saved as soon as it exists. After the app closes, a known task is only queried and downloaded. It is not created again. If a submit result is uncertain, the step stays locked so it cannot be billed twice. |
-| **Vertical preview** | A 9:16 preview sits on the right. Spoken copy is estimated at about 5 Chinese characters per second, so a line lands around 12–15 seconds. |
+| **Media preview** | The right pane preserves the proportions of your images and videos. Click a scene image to enlarge it and press Esc to return. Script timing assumes about five Chinese characters per second. |
 | **Finish one video, then export** | After the current video is approved, export an MP4 with local FFmpeg, or save the provider's original file. |
 
 ## Two formats
@@ -93,7 +93,7 @@ Open Account settings and paste the keys you need:
 
 After you save a key, the app lists the models that key can call. Pick one from the list, or type a new model or endpoint ID. Script, image, voice, and video can each use a different provider, and that mix can be the default for new projects.
 
-Generate asks for confirmation first. Optional unit prices live under Account settings → Advanced. An empty price shows as unknown. The provider invoice is the actual charge.
+Review the task and provider in the confirmation dialog before submitting your materials.
 
 ## Models
 

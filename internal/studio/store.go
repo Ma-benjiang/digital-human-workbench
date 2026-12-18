@@ -108,6 +108,8 @@ func StageTitle(stage string) string {
 		return "配音"
 	case "video":
 		return "视频"
+	case "raw_export":
+		return "模型原片"
 	case "export":
 		return "成片"
 	default:
@@ -434,7 +436,6 @@ func DefaultConfig() M {
 			"volcengine": M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
 		},
 		"output": M{"template": "plain-916", "duration": 15, "disclosure": true},
-		"rates":  M{},
 	}
 }
 func (s *Store) Create(name string) (ProjectRef, error) {
@@ -881,7 +882,7 @@ func (p *Project) exportFingerprintWithVideoFP(shot M, vidFP string) string {
 	})
 }
 func (p *Project) Fingerprint(shot M, stage string) string {
-	if stage == "export" {
+	if stage == "export" || stage == "raw_export" {
 		if p.IsVoiceoverBroll() {
 			return p.exportFingerprintWithVideoFP(shot, p.voiceoverVideoFingerprint(shot))
 		}
@@ -965,6 +966,80 @@ func (s *Store) SaveScene(id string, shot M) error {
 		return e
 	}
 	return p.Invalidate()
+}
+
+// RemoveStoryboardSlot keeps each remaining picture with its own description.
+// Image records are indexed by position, including the generated-image fingerprint.
+func (s *Store) RemoveStoryboardSlot(project, id string, index int) error {
+	s.action.Lock()
+	defer s.action.Unlock()
+	if s.Busy() {
+		return errors.New("请等待任务结束")
+	}
+	p, err := s.Load(project)
+	if err != nil {
+		return err
+	}
+	shot, err := p.Find(id)
+	if err != nil {
+		return err
+	}
+	slots := p.ShotStoryboard(shot)
+	if !p.IsVoiceoverBroll() || len(slots) <= MinStoryboardShots || index < 0 || index >= len(slots) {
+		return errors.New("分镜至少保留 3 镜")
+	}
+	if p.Unresolved() {
+		return errors.New("请先恢复未解决的云端任务")
+	}
+	old := Clone(shot)
+	defaults := DefaultBrollStoryboard()
+	defaultTiming := true
+	for i, slot := range slots {
+		if slot["time"] != defaults[i]["time"] {
+			defaultTiming = false
+			break
+		}
+	}
+	slots = append(slots[:index], slots[index+1:]...)
+	if defaultTiming {
+		for i, t := range []string{"0-5s", "5-10s", "10-15s"} {
+			slots[i]["time"] = t
+		}
+	}
+	shot["storyboard"] = slots
+	delete(shot, "image_override")
+	if path := Str(slots[0]["image_override"]); path != "" {
+		shot["image_override"] = path
+	}
+	p.SyncShotStoryboard(shot)
+	records := Obj(Obj(p.State["shots"])[id])
+	for i := index; i < len(slots); i++ {
+		from, to := ImageStageKey(i+1), ImageStageKey(i)
+		record := p.Record(id, from)
+		if len(record) == 0 {
+			delete(records, to)
+			continue
+		}
+		if record["status"] == "ready" && p.FingerprintMatches(old, from, Str(record["fingerprint"])) {
+			record["fingerprint"] = p.Fingerprint(shot, to)
+		}
+		records[to] = record
+	}
+	delete(records, ImageStageKey(len(slots)))
+	path := filepath.Join(p.Ref.Root, "script.json")
+	if err = Write(path, p.Script); err != nil {
+		return err
+	}
+	if err = p.Invalidate(); err != nil {
+		for i, v := range p.Script {
+			if Str(v["id"]) == id {
+				p.Script[i] = old
+				break
+			}
+		}
+		return errors.Join(err, Write(path, p.Script))
+	}
+	return nil
 }
 
 // DeleteScene removes one shot entry from script.json and state indices while preserving generated files on disk.

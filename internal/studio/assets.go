@@ -3,10 +3,8 @@ package studio
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -42,9 +40,6 @@ func NormalizeConfig(c M) M {
 			dstOut[k] = v
 		}
 		dstOut["duration"] = 15
-	}
-	if len(Obj(src["rates"])) > 0 {
-		out["rates"] = Clone(Obj(src["rates"]))
 	}
 
 	tp := providers.NormalizeVendor(Str(src["text_provider"]))
@@ -105,14 +100,6 @@ func mergeVendorGroup(dst, src M) {
 func ValidateConfig(c M) error {
 	if hasSecret(c) {
 		return errors.New("密钥必须保存在系统密钥库，不能写入工程配置")
-	}
-	for _, v := range Obj(c["rates"]) {
-		if Str(v) != "" {
-			n, e := strconv.ParseFloat(Str(v), 64)
-			if e != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
-				return errors.New("单条价格须为非负数字或留空")
-			}
-		}
 	}
 	for _, k := range []string{"text_provider", "image_provider", "voice_provider", "video_provider"} {
 		if !contains(providers.SupportedVendors, Str(c[k])) {
@@ -188,7 +175,7 @@ func (s *Store) SaveDefaults(c M) error {
 	return Write(filepath.Join(s.Dir, "defaults.json"), base)
 }
 func (p *Project) Invalidate() error {
-	stages := append(append([]string{}, AllShotImageStages...), "audio", "video", "export")
+	stages := append(append([]string{}, AllShotCheckStages...), "export", "raw_export")
 	for _, shot := range p.Script {
 		for _, stage := range stages {
 			r := p.Record(Str(shot["id"]), stage)
@@ -477,14 +464,6 @@ func (s *Store) Resolve(project, id, stage, taskID string, abandon bool) error {
 	}
 	return p.Save()
 }
-func (p *Project) Estimate(stage string, ids []string) string {
-	rate, ok := Obj(p.Config["rates"])[stage]
-	if !ok || Str(rate) == "" {
-		return fmt.Sprintf("%d 条 · 费用未知（未配置单条价格）", len(ids))
-	}
-	return fmt.Sprintf("%d 条 · 预计 ¥%.2f（按配置单价，实际以供应商为准）", len(ids), Num(rate)*float64(len(ids)))
-}
-
 func hasSecret(v any) bool {
 	switch x := v.(type) {
 	case M:

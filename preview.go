@@ -10,5 +10,6 @@ func openVideo(path string) (*ui.VideoPlayer, string) {
 	if e != nil {
 		return nil, e.Error()
 	}
+	p.Pause()
 	return p, ""
 }
