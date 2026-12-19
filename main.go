@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,6 +32,12 @@ var talkingHeadExample []byte
 var voiceoverExample []byte
 
 type app struct {
+	historyRows                            map[string]historyItem
+	projectQuery, taskQuery, taskFilter    string
+	newVideo                               bool
+	videoName, videoScript, creationError  string
+	projectList                            []projectSummary
+	showDrafts                             bool
 	appearance                             mygo.ThemeSource
 	win                                    *mygo.Window
 	store                                  *studio.Store
@@ -68,7 +75,8 @@ type app struct {
 	bitmap, logo                           *ui.Bitmap
 	modeExamples                           [2]*ui.Bitmap
 	thumbs                                 map[string]*ui.Bitmap
-	previewPath, previewError              string
+	previewPath, previewError, previewHash string
+	projectLoad                            uint64
 	ctx                                    context.Context
 	cancel                                 context.CancelFunc
 }
@@ -104,13 +112,30 @@ func newApp(s *studio.Store, cache string) *app {
 	if studio.Read(filepath.Join(s.Dir, "ffmpeg.json"), &settings) == nil {
 		a.ff.Configured = settings.Path
 	}
+	a.restoreWorkspace()
 	a.refresh()
+	if a.project != nil {
+		a.previewForStep()
+	}
 	return a
 }
 
 func (a *app) refresh() {
 	a.refs = a.store.References()
 	a.jobs = a.store.JobList()
+	if a.project == nil && a.projectID != "" {
+		known := false
+		for _, ref := range a.refs {
+			if ref.ID == a.projectID {
+				known = true
+				break
+			}
+		}
+		if !known {
+			a.projectID, a.shotID, a.step = "", "", 0
+			a.selectScenePreview(0)
+		}
+	}
 	if a.projectID == "" && len(a.refs) > 0 {
 		a.projectID = a.refs[0].ID
 	}
@@ -132,19 +157,30 @@ func (a *app) refresh() {
 		}
 	}
 	a.syncLastJobMessage()
+	if a.tab == "任务记录" {
+		a.loadHistoryProjects()
+	}
 }
 
 func (a *app) showProject(p *studio.Project) {
 	a.project = p
+	clear(a.thumbs)
 	// Resolve the file-based voice fingerprint once per project refresh, outside drawing.
 	a.enrolledVoice = ""
 	if voices := studio.Obj(p.State["voices"]); len(voices) > 0 {
 		a.enrolledVoice = studio.Str(studio.Obj(voices[p.VoiceKey()])["voice_id"])
 	}
+	previousCount := len(a.candidates)
 	a.candidates = p.Candidates()
+	textStatus := studio.Str(p.StageRecord("project", "text")["status"])
+	if len(a.candidates) > 0 && previousCount == 0 || textStatus == "failed" || stageLocked(textStatus) {
+		a.showDrafts = true
+	}
 	if a.shotID != "" {
 		if _, err := p.Find(a.shotID); err != nil {
 			a.shotID = ""
+			a.step = 0
+			a.selectScenePreview(0)
 		}
 	}
 	if a.shotID == "" && len(p.Script) > 0 {
@@ -158,6 +194,9 @@ func (a *app) showProject(p *studio.Project) {
 			a.shot = nil
 		}
 	}
+	if a.storyboardSlot > 0 && (!a.isBroll() || a.shot == nil || a.storyboardSlot >= len(p.ShotStoryboard(a.shot))) {
+		a.selectScenePreview(0)
+	}
 	a.statuses = map[string]map[string]string{}
 	checkStages := append(append([]string{}, studio.AllShotCheckStages...), "export", "raw_export")
 	for _, shot := range p.Script {
@@ -167,7 +206,7 @@ func (a *app) showProject(p *studio.Project) {
 			a.statuses[id][stage] = p.DisplayStatus(shot, stage)
 		}
 	}
-	a.syncPreviewIfIdle()
+	a.syncPreview()
 }
 
 func (a *app) syncLastJobMessage() {
@@ -211,12 +250,25 @@ func (a *app) syncLastJobMessage() {
 	}
 }
 
-func (a *app) syncPreviewIfIdle() {
-	if a.previewPath != "" || a.previewError != "" || a.project == nil || a.shotID == "" {
+func (a *app) syncPreview() {
+	if a.project == nil || a.shotID == "" {
+		a.stopPreview()
 		return
 	}
-	if a.statuses[a.shotID][a.previewStage] == "ready" {
-		a.openPreview(a.previewStage)
+	if a.sound != nil && a.previewPath == a.project.Local(a.config["voice_reference"]) {
+		return
+	}
+	stage := a.previewStage
+	r := a.project.Record(a.shotID, stage)
+	path := studio.Str(r["path"])
+	if a.previewPath != "" {
+		if a.isPreviewingRecord(stage, r) && a.previewHash == studio.Str(r["sha256"]) && studio.Exists(a.previewPath) && studio.Exists(path) {
+			return
+		}
+		a.stopPreview()
+	}
+	if path != "" && (!studio.Exists(path) || a.statuses[a.shotID][stage] == "ready") {
+		a.openPreview(stage)
 	}
 }
 
@@ -225,11 +277,14 @@ func (a *app) previewForStep() {
 	switch a.step {
 	case 2:
 		stage = "audio"
-		if a.audioStepReady() && a.statuses[a.shotID]["video"] == "ready" {
+		if status := a.statuses[a.shotID]["video"]; stageLocked(status) || a.audioStepReady() && status == "ready" {
 			stage = "video"
 		}
 	case 3:
 		stage = "export"
+		if a.statuses[a.shotID]["export"] != "ready" && a.statuses[a.shotID]["raw_export"] == "ready" {
+			stage = "raw_export"
+		}
 		if !a.step3Done() && a.statuses[a.shotID]["video"] == "ready" {
 			stage = "video"
 		}
@@ -282,23 +337,23 @@ func (a *app) fileThumb(path string) *ui.Bitmap {
 	if path == "" {
 		return nil
 	}
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return nil
-	}
-	key := fmt.Sprintf("file:%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
-	if bm, ok := a.thumbs[key]; ok {
+	if bm, ok := a.thumbs[path]; ok {
 		return bm
+	}
+	bm := decodeThumb(path, 480)
+	a.thumbs[path] = bm
+	return bm
+}
+
+func decodeThumb(path string, size int) *ui.Bitmap {
+	if path == "" {
+		return nil
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	bm, err := ui.DecodeBitmapScaled(b, 480)
-	if err != nil {
-		return nil
-	}
-	a.thumbs[key] = bm
+	bm, _ := ui.DecodeBitmapScaled(b, size)
 	return bm
 }
 
@@ -426,6 +481,7 @@ func (a *app) stopPreview() {
 	}
 	a.bitmap = nil
 	a.previewPath = ""
+	a.previewHash = ""
 	a.previewError = ""
 }
 
@@ -440,16 +496,17 @@ func (a *app) save() bool {
 	if a.project == nil {
 		return a.saveDefaults()
 	}
-	if a.shot != nil && strings.TrimSpace(studio.Str(a.shot["t"])) == "" {
-		a.message = "台词不能为空，请在第 2 步填写台词后再保存"
-		return false
-	}
 	if e := a.store.SaveConfig(a.projectID, studio.Clone(a.config)); e != nil {
 		a.message = e.Error()
 		return false
 	}
 	if a.shot != nil {
-		if e := a.store.SaveScene(a.projectID, studio.Clone(a.shot)); e != nil {
+		draft := studio.Clone(a.shot)
+		// Empty drafts use the same on-disk representation as a new video.
+		if strings.TrimSpace(studio.Str(draft["t"])) == "" {
+			draft["t"] = studio.DraftScript(a.isBroll())
+		}
+		if e := a.store.SaveScene(a.projectID, draft); e != nil {
 			a.message = e.Error()
 			return false
 		}
@@ -524,7 +581,11 @@ func (a *app) confirmDiscardAndQuit(reason string) {
 }
 
 func (a *app) selectProject(id string) {
-	a.openProject(id, "")
+	if a.openProject(id, "") {
+		a.switchTab("开始创作")
+		a.step = a.resumeStep()
+		a.previewForStep()
+	}
 }
 
 func (a *app) openProject(id, shotID string) bool {
@@ -548,15 +609,14 @@ func (a *app) openProject(id, shotID string) bool {
 	a.textError = ""
 	a.refs = a.store.References()
 	a.showProject(p)
-	a.previewForStep()
 	return true
 }
 
 func (a *app) resetSelection() {
-	clear(a.thumbs)
 	a.selectScenePreview(0)
 	a.revealStage = ""
 	a.showReference = false
+	a.showDrafts = false
 	a.reuseID = ""
 	a.taskIDs = nil
 }
@@ -632,6 +692,7 @@ func (a *app) selectShot(id string) {
 	a.shotID = id
 	a.shot = nil
 	a.refresh()
+	a.step = a.resumeStep()
 	a.previewForStep()
 }
 
@@ -811,7 +872,7 @@ func (a *app) task(work func() error, done func()) {
 		return
 	}
 	a.working = true
-	go func() {
+	run := func() {
 		err := work()
 		a.update(func() {
 			a.working = false
@@ -829,7 +890,13 @@ func (a *app) task(work func() error, done func()) {
 			}
 			a.refresh()
 		})
-	}()
+	}
+	// Without a window there is no UI queue to serialize updates with drawing.
+	if a.win == nil {
+		run()
+		return
+	}
+	go run()
 }
 
 func (a *app) chooseAsset(kind string) {
@@ -860,7 +927,6 @@ func (a *app) chooseAsset(kind string) {
 		}
 		return a.store.ImportAsset(project, kind, paths[0])
 	}, func() {
-		clear(a.thumbs)
 		if kind == "voice_reference" && a.sound != nil {
 			a.stopPreview()
 		}
@@ -910,36 +976,48 @@ func (a *app) useProductAsScene(slotIdx int) {
 }
 
 func (a *app) addProject() {
+	if a.busy() {
+		return
+	}
 	if !a.save() {
+		a.creationError = a.message
 		return
 	}
 	mode := providers.NormalizeMode(a.modalMode)
 	name := strings.TrimSpace(a.modalName)
 	if name == "" {
-		if mode == providers.ModeVoiceoverBroll {
-			name = "新旁白带货项目"
-		} else {
-			name = "新口播项目"
-		}
+		name = a.suggestProjectName()
 	}
+	var ref studio.ProjectRef
+	a.creationError = ""
 	a.task(func() error {
-		ref, e := a.store.CreateWithMode(name, mode)
-		if e == nil {
-			a.update(func() {
-				a.projectID = ref.ID
-				a.shotID = ""
-				a.config = nil
-				a.shot = nil
-				a.modalMode = providers.ModeTalkingHead
-				a.modalName = ""
-				a.newModal = false
-				a.textError = ""
-				a.tab = "开始创作"
-				a.step = 0
-			})
+		var err error
+		ref, err = a.store.CreateWithMode(name, mode)
+		if err != nil {
+			var syntax *json.SyntaxError
+			var kind *json.UnmarshalTypeError
+			switch {
+			case errors.As(err, &syntax), errors.As(err, &kind):
+				err = errors.New("默认配置无法读取。请在「账号设置」重新保存默认配置后再试。")
+			case errors.Is(err, os.ErrPermission):
+				err = errors.New("无法写入项目目录。请检查文件夹权限后重试。")
+			default:
+				err = fmt.Errorf("项目创建失败，请检查本机存储空间后重试。%w", err)
+			}
+			a.update(func() { a.creationError = a.store.Redact(err) })
 		}
-		return e
-	}, a.resetSelection)
+		return err
+	}, func() {
+		a.resetSelection()
+		a.projectID, a.shotID = ref.ID, ""
+		a.config, a.shot = nil, nil
+		a.modalMode, a.modalName = providers.ModeTalkingHead, ""
+		a.newModal = false
+		a.textError = ""
+		a.switchTab("开始创作")
+		a.step = 0
+		a.message = "已创建「" + ref.Name + "」，第一条视频可以开始编辑了"
+	})
 }
 
 func (a *app) clearOptionalModel() {
@@ -1080,6 +1158,7 @@ func (a *app) importProject() {
 				a.shot = nil
 				a.textError = ""
 				a.tab = "开始创作"
+				a.step = 0
 			})
 		}
 		return e
@@ -1112,14 +1191,10 @@ func (a *app) openPreview(stage string) {
 	}
 	r := a.project.Record(a.shotID, stage)
 	path := studio.Str(r["path"])
-	if stage == "video" && a.isBroll() && a.project.VoiceoverAudioMode() == providers.VoiceoverAudioMix {
+	if stage == "video" && studio.Exists(path) && a.isBroll() && a.project.VoiceoverAudioMode() == providers.VoiceoverAudioMix {
 		if pp := studio.Str(r["preview_path"]); studio.Exists(pp) {
 			path = pp
 		}
-	}
-	if stage == "export" && a.statuses[a.shotID][stage] != "ready" && a.statuses[a.shotID]["raw_export"] == "ready" {
-		a.previewStage = "raw_export"
-		path = studio.Str(a.project.Record(a.shotID, a.previewStage)["path"])
 	}
 	if !studio.Exists(path) {
 		if path != "" {
@@ -1127,16 +1202,16 @@ func (a *app) openPreview(stage string) {
 		}
 		return
 	}
-	a.previewPath = path
-	if studio.IsImageStage(stage) {
+	switch {
+	case studio.IsImageStage(stage):
 		a.loadImagePreview(path)
-		return
-	}
-	if stage == "audio" {
+	case stage == "audio":
 		a.openAudioFile(path)
-		return
+	default:
+		a.previewPath = path
+		a.player, a.previewError = openVideo(path)
 	}
-	a.player, a.previewError = openVideo(path)
+	a.previewHash = studio.Str(r["sha256"])
 }
 
 func (a *app) generate(stage string, force, resume bool) {
@@ -1242,6 +1317,24 @@ func (a *app) prepareGenerate(stage string, force bool) error {
 	return a.engine.Check(a.projectID, stage, []string{a.shotID}, count, force)
 }
 
+func exportName(title string, raw bool) string {
+	title = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune("/\\:*?\"<>|", r) {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(title))
+	title = strings.Trim(title, " .")
+	if title == "" {
+		title = "视频"
+	}
+	suffix := "-成片.mp4"
+	if raw {
+		suffix = "-原片.mp4"
+	}
+	return truncateRunes(title, 60) + suffix
+}
+
 func (a *app) export(raw bool) {
 	if !a.save() {
 		return
@@ -1259,27 +1352,28 @@ func (a *app) export(raw bool) {
 	}
 	project, shotID, ffmpeg := a.projectID, a.shotID, a.ffStatus.Path
 	var destination string
+	title := "导出成片"
+	if raw {
+		title = "保存模型原片"
+	}
+	suggested := exportName(studio.Str(a.shot["title"]), raw)
 	a.task(func() error {
-		paths, e := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: "选择导出文件夹", Directory: true})
-		if e != nil {
-			return e
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.win, Title: title, DefaultPath: suggested, CreateDirectories: true, Filters: []mygo.FileFilter{{Name: "MP4 视频", Extensions: []string{"mp4"}}}})
+		if err != nil {
+			return err
 		}
-		if len(paths) == 0 {
+		if path == "" {
 			return errDialogCanceled
 		}
-		destination = filepath.Join(paths[0], shotID+".mp4")
-		overwrite := false
-		if studio.Exists(destination) {
-			r, e := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageWarning, Message: "存在同名文件", Detail: "覆盖同名 MP4，或取消后选择其他文件夹。", Buttons: []string{"取消", "覆盖"}, CancelButton: 0})
-			if e != nil {
-				return e
-			}
-			if r.Button != 1 {
-				return errDialogCanceled
-			}
-			overwrite = true
+		destination = path
+		// The native save dialog confirms replacement for its exact path.
+		// An extension appended here must never overwrite a different file.
+		overwrite := studio.Exists(path)
+		if filepath.Ext(path) == "" {
+			destination += ".mp4"
+			overwrite = false
 		}
-		return a.store.Export(a.ctx, project, shotID, paths[0], ffmpeg, raw, overwrite, func(msg string) { a.update(func() { a.message = msg }) })
+		return a.store.ExportFile(a.ctx, project, shotID, destination, ffmpeg, raw, overwrite, func(msg string) { a.update(func() { a.message = msg }) })
 	}, func() {
 		a.stopPreview()
 		a.previewStage = "export"
@@ -1287,8 +1381,6 @@ func (a *app) export(raw bool) {
 			a.previewStage = "raw_export"
 		}
 		a.previewTab = stageToPreviewTab("export")
-		a.previewPath = destination
-		a.player, a.previewError = openVideo(destination)
 		a.message = "已保存到 " + destination
 	})
 }
@@ -1343,6 +1435,8 @@ func main() {
 		mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 			if !a.canClose(event.SessionEnding) {
 				event.PreventDefault()
+			} else {
+				a.rememberWorkspace()
 			}
 		})
 		s.Notify = func() { a.update(a.refresh) }
@@ -1350,6 +1444,8 @@ func main() {
 		a.win.OnClose(func(event *mygo.CloseEvent) {
 			if !a.canClose(false) {
 				event.PreventDefault()
+			} else {
+				a.rememberWorkspace()
 			}
 		})
 		a.win.OnClosed(func() { a.cancel(); a.engine.Pause(); a.stopPreview() })

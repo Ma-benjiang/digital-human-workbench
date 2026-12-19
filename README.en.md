@@ -66,10 +66,12 @@ A person may wear or hold the product in silence. Prompts keep the lips closed a
 
 ## Four steps
 
-1. **Prepare assets.** Add the API keys you will use, upload the photo, recording, and product image, and write the real selling points. An existing voice ID can be reused.
-2. **Write the script.** Write it yourself, or ask a model for 1–5 candidates from the product image and selling points. Apply one candidate to the current video. Voiceover mode also returns 3–4 shots: time, shot size, scene, action, sound, and a transition from shot 2 onward. Scene images can be generated, uploaded, or reused from another item in the same project.
+Choose a format and name the project to start with one draft. Use **My projects** to search, switch or import. Add a video from the sidebar with an optional name and script. The editor restores the last project, video, step and selected frame when you reopen it.
+
+1. **Prepare assets.** Choose an existing voice or upload a reference recording. Add a presenter photo or product image for generated scenes. You can write and upload local scenes before setting up provider keys.
+2. **Write the script.** Write it yourself, or open **AI 帮我写** for 1–5 candidates from the product image and selling points. Apply one candidate to the current video. Voiceover mode also returns 3–4 shots: time, shot size, scene, action, sound, and a transition from shot 2 onward. Generate scene images, upload them or reuse them from a video in the same project. Select a numbered thumbnail to inspect the frame, enlarge it, approve it or undo approval.
 3. **Voice, then video.** Generate the cloned voice and listen to it first. Talking-head audio defaults to 2–15 seconds. Alibaba `wan2.2-s2v` allows up to 20 seconds. Submit the video after the duration and the picture are approved.
-4. **Export.** Choose a folder. With FFmpeg, a lip-sync video can be returned to the original voice, with silence padded at the end. Generative video keeps the model's own soundtrack by default. Voiceover mode mixes the clear narration with the attenuated ambience. You can also save the provider file as-is.
+4. **Export.** Choose a location and edit the suggested MP4 filename. The preview distinguishes the finished video from the provider original. With FFmpeg, a lip-sync video can be returned to the original voice, with silence padded at the end. Generative video keeps the model's own soundtrack by default. Voiceover mode mixes the clear narration with the attenuated ambience. You can also save the provider file as-is.
 
 Exports do not burn in subtitles. Lip sync needs a person to check it. Replacing the audio track does not repair a wrong mouth.
 
@@ -113,7 +115,7 @@ Alibaba and Volcengine image calls turn off intermediate watermarks, so a finish
 
 - An input snapshot is saved before submit. The cloud task ID is written to disk as soon as it arrives. After a restart, a known task is only queried and downloaded.
 - If a submit times out and it is unclear whether the provider created a task, the step is marked pending and cannot be submitted again. After you check the provider console, paste the original task ID back, or unlock the step yourself.
-- Pause stops local waiting only. The cloud task may keep running. Unfinished tasks stay in Task history, where you can continue them.
+- Pause stops local waiting only. The cloud task may keep running. Search Task history by project or video, filter by status, and open a result or resume from the affected step and frame.
 - Changing the script, scene, or model expires the downstream results that depend on it. The old files stay in the project folder.
 - Project data lives in `com.koubo.workbench`, separate from the window title. Before an upgrade, config and project metadata are copied into `backups/` there, keeping the latest 10 copies.
 

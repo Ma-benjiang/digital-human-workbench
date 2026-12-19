@@ -23,6 +23,7 @@ var stageNames = map[string]string{
 	"audio":             "配音",
 	"video":             "原始视频",
 	"export":            "最终成片",
+	"raw_export":        "模型原片",
 }
 var statusNames = map[string]string{
 	"empty":           "未制作",
@@ -88,7 +89,14 @@ func (a *app) field(c *ui.Context, m studio.M, key, label string, multi bool) {
 			el = ui.TextArea(c, &v).Height(max(90, px(c, 66))).Padding(10, 12)
 			switch key {
 			case "t":
-				el.Placeholder("输入你想说的话…").Height(max(104, px(c, 82)))
+				el.Placeholder("输入你想说的话…").Height(max(118, px(c, 82)))
+				if a.revealStage == "script" || a.revealStage == "new-draft" {
+					el.Focus()
+					if a.revealStage == "script" {
+						el.ScrollIntoView()
+					}
+					a.revealStage = ""
+				}
 			case "brief":
 				el.Placeholder("例如：磨砂玻璃瓶，30 毫升，清淡木质香。只写真实卖点。")
 			}
@@ -122,29 +130,29 @@ func (a *app) selectField(c *ui.Context, m studio.M, key, label string, options 
 func (a *app) view(c *ui.Context) {
 	applyStudioTheme(c, a.appearance)
 	colors := palette(c)
-	if !a.newModal && !a.zoomPreview && a.dirty && !a.busy() && c.Shortcut(ui.Cmd, ui.KeyS) {
+	if !a.newModal && !a.newVideo && !a.zoomPreview && a.dirty && !a.busy() && c.Shortcut(ui.Cmd, ui.KeyS) {
 		a.save()
 	}
 	ui.Column(c).Fill().Background(colors.canvas).Children(func() {
 		a.header(c)
 		ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			if a.project != nil || len(a.refs) > 0 {
-				a.sidebar(c)
-			}
 			switch a.tab {
+			case "我的项目":
+				a.projectBrowser(c)
 			case "账号设置":
 				a.settings(c)
 			case "任务记录":
 				a.taskView(c)
 			default:
+				if a.project != nil {
+					a.sidebar(c)
+				}
 				a.workbench(c)
-			}
-			if a.tab == "开始创作" && a.project != nil {
-				a.preview(c)
 			}
 		})
 		a.footer(c)
 		a.newProjectModal(c)
+		a.videoModal(c)
 		if a.bitmap != nil {
 			ui.Modal(c.Key("full-image"), &a.zoomPreview, func() {
 				width, height := c.Size()
@@ -175,7 +183,15 @@ func (a *app) switchTab(tab string) {
 			a.sound.Pause()
 		}
 		a.revealStage = ""
+		if a.tab == "我的项目" {
+			a.projectList = nil
+		}
 		a.tab = tab
+		if tab == "任务记录" {
+			a.loadHistoryProjects()
+		} else {
+			a.historyRows = nil
+		}
 	}
 }
 
@@ -190,6 +206,9 @@ func (a *app) header(c *ui.Context) {
 		})
 		ui.Spacer(c)
 		ui.Row(c).Role(ui.RoleNavigation).Label("主导航").Gap(4).AlignItems(ui.Center).Children(func() {
+			if len(a.refs) > 0 {
+				navPill(c, iconFolder, "我的项目", a.tab == "我的项目", false, a.showProjects)
+			}
 			navPill(c, iconStudio, "开始创作", a.tab == "开始创作", false, func() { a.switchTab("开始创作") })
 			navPill(c, iconHistory, "任务记录", a.tab == "任务记录", a.store.Busy(), func() { a.switchTab("任务记录") })
 			navPill(c, iconSettings, "账号设置", a.tab == "账号设置", false, func() { a.switchTab("账号设置") })
@@ -254,70 +273,42 @@ func moreActions(c *ui.Context, label string, build func(*ui.Menu)) {
 	b.Children(func() { ui.Icon(c, iconMore).FontSize(18).TextColor(textMuted(c)) })
 }
 
-func sidebarAdd(c *ui.Context, label string, disabled bool, add func()) {
-	colors := palette(c)
-	b := ui.ButtonBase(c.Key(label)).FillWidth().Padding(10, 12).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Label(label).Radius(8).Disabled(disabled).OnClick(add)
-	controlFace(c, b, colors.rail, colors.hover)
-	b.Children(func() {
-		ui.Icon(c, iconPlus).FontSize(px(c, 17)).TextColor(colors.accent)
-		ui.Text(c, label).FontSize(px(c, 14)).TextColor(colors.text)
-	})
-}
-
 func (a *app) sidebar(c *ui.Context) {
 	colors := palette(c)
-	ui.Column(c).Role(ui.RoleNavigation).Label("项目和视频").Width(232).FillHeight().Padding(16, 14).Gap(10).Background(colors.rail).BorderWidth(0, 1, 0, 0).BorderColor(hairline(c)).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Text(c, "项目").Role(ui.RoleHeading).Level(2).FontSize(px(c, 14)).FontWeight(500).TextColor(textMuted(c)).Grow(1).PaddingLeft(6)
+	ui.Column(c).Role(ui.RoleNavigation).Label("项目和视频").Width(244).FillHeight().Padding(18, 14).Gap(14).Background(colors.rail).BorderWidth(0, 1, 0, 0).BorderColor(hairline(c)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Text(c, "当前项目").FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1).PaddingLeft(6)
+			add := ui.ButtonBase(c.Key("new-project")).Size(32, 32).Radius(7).Center().Label("新建项目").Tooltip("新建项目").Disabled(a.busy()).OnClick(a.startProject)
+			controlFace(c, add, colors.rail, colors.hover)
+			add.Children(func() { ui.Icon(c, iconPlus).FontSize(18).TextColor(colors.accent) })
 			moreActions(c, "项目操作", func(m *ui.Menu) {
 				if m.Item("导入已有项目").Disabled(a.busy()).Chosen() {
 					a.importProject()
 				}
-				if a.project != nil {
-					m.Separator()
-					if m.Item("删除项目").Danger().Disabled(a.busy()).Chosen() {
-						a.deleteProject(a.projectID)
-					}
+				m.Separator()
+				if m.Item("删除项目").Danger().Disabled(a.busy()).Chosen() {
+					a.deleteProject(a.projectID)
 				}
 			})
 		})
-		ui.Scroll(c.Key("project-list")).MaxHeight(176).Gap(4).FillWidth().Children(func() {
-			for _, ref := range a.refs {
-				active := ref.ID == a.projectID
-				bg, fg := colors.rail, textMuted(c)
-				b := ui.ButtonBase(c.Key("proj-" + ref.ID)).Label(ref.Name).Tooltip(ref.Name).FillWidth().Padding(10).Gap(9).Radius(8).Disabled(a.working).OnClick(func() {
-					if !active {
-						a.selectProject(ref.ID)
-					}
-				})
-				if active {
-					bg, fg = colors.subCard, colors.text
-					b.Current(ui.CurrentItem)
+		name := a.project.Ref.Name
+		picker := ui.ButtonBase(c.Key("project-switcher")).Label("切换项目").Description(name).Tooltip(name+" · 切换项目").FillWidth().Gap(8).Radius(11).Padding(13, 11).OnClick(a.showProjects)
+		controlFace(c, picker, colors.subCard, colors.hover)
+		picker.Children(func() {
+			ui.Icon(c, iconFolder).FontSize(20).TextColor(colors.accent)
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
+				ui.Text(c, name).FontSize(px(c, 15)).FontWeight(600).MaxLines(2).Ellipsis("…")
+				mode := "真人口播"
+				if a.isBroll() {
+					mode = "不出镜旁白"
 				}
-				controlFace(c, b, bg, colors.hover)
-				b.Children(func() {
-					ui.Icon(c, iconFolder).FontSize(px(c, 18)).TextColor(colors.accent)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(5).Children(func() {
-						ui.Text(c, ref.Name).FontSize(px(c, 14)).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
-						if active {
-							mode := "真人口播"
-							if a.isBroll() {
-								mode = "不出镜旁白"
-							}
-							ui.Text(c, mode).FontSize(px(c, 12)).TextColor(textMuted(c))
-						}
-					})
-				})
-			}
+				ui.Text(c, mode).FontSize(px(c, 12)).TextColor(textMuted(c))
+			})
+			ui.Icon(c, iconChevron).FontSize(16).TextColor(textMuted(c))
 		})
-		sidebarAdd(c, "新建项目", a.busy(), func() { a.modalName = ""; a.modalMode = providers.ModeTalkingHead; a.newModal = true })
-		ui.Box(c).Height(1).FillWidth().MarginY(4).Background(hairline(c))
-		if a.project == nil {
-			return
-		}
-		ui.Row(c).AlignItems(ui.Center).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, "视频").Role(ui.RoleHeading).Level(2).FontSize(px(c, 14)).FontWeight(500).TextColor(textMuted(c)).PaddingLeft(6)
-			ui.Text(c, fmt.Sprint(len(a.project.Script))).FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1)
+		ui.Box(c).Height(1).FillWidth().Background(hairline(c)).MarginY(3)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, fmt.Sprintf("视频 · %d", len(a.project.Script))).Role(ui.RoleHeading).Level(2).FontSize(px(c, 14)).TextColor(textMuted(c)).Grow(1).PaddingLeft(6)
 			if a.shot != nil {
 				moreActions(c, "视频操作", func(m *ui.Menu) {
 					if m.Item("删除当前视频").Danger().Disabled(a.busy()).Chosen() {
@@ -326,6 +317,7 @@ func (a *app) sidebar(c *ui.Context) {
 				})
 			}
 		})
+		iconButton(c, iconPlus, a.videoAction(), false, a.busy(), a.startVideo).FillWidth()
 		ui.Scroll(c.Key("shot-list-" + a.projectID)).Grow(1).MinHeight(0).Gap(6).FillWidth().Children(func() {
 			for i, shot := range a.project.Script {
 				id := studio.Str(shot["id"])
@@ -348,10 +340,17 @@ func (a *app) sidebar(c *ui.Context) {
 				if active {
 					bg = colors.accentSoft
 					b.Current(ui.CurrentItem)
+					if a.revealStage == "new-draft" {
+						b.ScrollIntoView()
+					}
 				}
 				controlFace(c, b, bg, colors.hover)
 				b.Children(func() {
-					ui.Icon(c, iconVideo).FontSize(px(c, 17)).TextColor(colors.accent)
+					if thumb := a.fileThumb(studio.Str(a.project.Record(id, "image")["path"])); thumb != nil {
+						ui.Image(c, thumb).Size(38, 44).Radius(7).Fit(ui.Cover).Role(ui.RoleNone)
+					} else {
+						ui.Icon(c, iconVideo).FontSize(18).TextColor(colors.accent)
+					}
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
 						ui.Text(c, title).FontSize(px(c, 14)).FontWeight(500).MaxLines(2)
 						ui.Text(c, state).FontSize(px(c, 13)).TextColor(fg)
@@ -359,30 +358,7 @@ func (a *app) sidebar(c *ui.Context) {
 				})
 			}
 		})
-		add := "新增口播"
-		if a.isBroll() {
-			add = "新增旁白"
-		}
-		sidebarAdd(c, add, a.busy(), a.addShot)
 	})
-}
-
-func (a *app) addShot() {
-	if !a.save() {
-		return
-	}
-	id := fmt.Sprintf("s%d", time.Now().UnixNano())
-	shot := studio.M{"id": id, "title": "新口播", "t": "请填写本条口播文案。", "scene": "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。", "motion": "自然眨眼、轻微点头、小幅手势。"}
-	if a.isBroll() {
-		shot = studio.DefaultBrollShot(id, "新旁白带货")
-	}
-	if err := a.store.SaveScene(a.projectID, shot); err != nil {
-		a.message = err.Error()
-		return
-	}
-	a.switchTab("开始创作")
-	a.step = 1
-	a.selectShot(id)
 }
 
 func (a *app) shotSummaryBadge(id string) (string, string) {
@@ -451,7 +427,7 @@ func (a *app) shotSummaryBadge(id string) (string, string) {
 
 func (a *app) newProjectModal(c *ui.Context) {
 	ui.Modal(c, &a.newModal, func() {
-		ui.Column(c).Width(680).Gap(18).Children(func() {
+		ui.Column(c).Width(730).Gap(16).Children(func() {
 			ui.Text(c, "新建项目").Role(ui.RoleHeading).Level(1).FontSize(px(c, 24)).FontWeight(600)
 			a.projectForm(c, true)
 		})
@@ -500,8 +476,9 @@ func (a *app) projectForm(c *ui.Context, modal bool) {
 			})
 		}
 	})
+	a.creationFeedback(c)
 	ui.Field(c, "项目名称", func() {
-		field := ui.TextInput(c, &a.modalName).Placeholder("例如：春季香水新品").FillWidth().Padding(13, 14).Border(1, inputEdge(c)).Radius(10).Disabled(a.busy()).OnSubmit(a.addProject)
+		field := ui.TextInput(c, &a.modalName).Placeholder(a.suggestProjectName()).FillWidth().Padding(13, 14).Border(1, inputEdge(c)).Radius(10).Disabled(a.busy()).OnSubmit(a.addProject)
 		if modal {
 			field.AutoFocus()
 		}
@@ -509,6 +486,7 @@ func (a *app) projectForm(c *ui.Context, modal bool) {
 	ui.Row(c).FillWidth().Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
 		if modal {
 			ui.Button(c, "取消").Disabled(a.working).OnClick(func() { a.newModal = false })
+			ui.Text(c, "包含第一条视频草稿").FontSize(px(c, 13)).TextColor(textMuted(c))
 		} else if !a.anyKeyConfigured() {
 			ui.Text(c, "可以先写文案、整理素材，生成时再配置 API Key。").TextColor(textMuted(c)).FontSize(px(c, 13)).LineHeight(1.5).Grow(1)
 		}
@@ -586,47 +564,77 @@ func (a *app) unlock(stage string) {
 
 func (a *app) previewTabs(c *ui.Context) {
 	colors := palette(c)
-	labels := [4]string{"场景图", "配音", "视频", "成片"}
+	type source struct{ stage, label string }
+	var sources []source
+	imageName := "场景图"
 	if a.isBroll() {
-		labels[0] = "分镜图"
+		imageName = "分镜图"
 	}
-	ui.Row(c).FillWidth().Padding(4).Gap(3).Radius(9).Background(colors.canvas).Role(ui.RoleNavigation).Label("切换预览类型").Children(func() {
-		for i, label := range labels {
-			if i == 0 && c.Preferences().TextScale > 1.45 {
-				label = "画面"
-			}
-			b := ui.ButtonBase(c.Key("preview-"+previewStages[i])).Label(label+"预览").Grow(1).Basis(0).MinWidth(0).Radius(6).Padding(8, 2).OnClick(func() {
-				target := previewStages[i]
-				if i == 0 && a.isBroll() {
-					target = studio.ImageStageKey(a.storyboardSlot)
+	imageStage := studio.ImageStageKey(a.storyboardSlot)
+	for _, src := range []source{{imageStage, imageName}, {"audio", "配音"}, {"video", "视频"}, {"export", "成片"}, {"raw_export", "原片"}} {
+		available := a.previewStage == src.stage || studio.Str(a.project.Record(a.shotID, src.stage)["path"]) != ""
+		if src.stage == imageStage && a.isBroll() {
+			for i := range a.ensureShotStoryboard() {
+				if a.statuses[a.shotID][studio.ImageStageKey(i)] == "ready" {
+					available = true
+					break
 				}
-				if i != a.previewTab || a.previewError != "" || a.previewPath == "" || !a.isPreviewingRecord(target, a.project.Record(a.shotID, target)) {
-					a.openPreview(target)
-				}
-			})
-			bg, fg := colors.canvas, textMuted(c)
-			if a.previewTab == i {
-				b.Current(ui.CurrentItem)
-				bg, fg = colors.hover, colors.text
 			}
-			controlFace(c, b, bg, colors.hover)
-			b.Children(func() { ui.Text(c, label).FontSize(px(c, 13)).FontWeight(500).TextColor(fg).SingleLine() })
 		}
-	})
-	if a.previewTab != 0 || !a.isBroll() || a.shot == nil {
+		if available {
+			sources = append(sources, src)
+		}
+	}
+	if len(sources) > 1 {
+		ui.Row(c).FillWidth().Padding(4).Gap(4).Radius(10).Wrap().Background(colors.canvas).Role(ui.RoleNavigation).Label("切换预览类型").Children(func() {
+			for _, src := range sources {
+				b := ui.ButtonBase(c.Key("preview-"+src.stage)).Label(src.label+"预览").Grow(1).Basis(0).MinWidth(px(c, 54)).Radius(7).Padding(8, 3).OnClick(func() {
+					if src.stage != a.previewStage || a.previewError != "" || !a.isPreviewingRecord(src.stage, a.project.Record(a.shotID, src.stage)) {
+						a.openPreview(src.stage)
+					}
+				})
+				bg, fg := colors.canvas, textMuted(c)
+				if src.stage == a.previewStage {
+					b.Current(ui.CurrentItem)
+					bg, fg = colors.accentSoft, colors.accent
+				}
+				controlFace(c, b, bg, colors.hover)
+				b.Children(func() { ui.Text(c, src.label).FontSize(px(c, 13)).FontWeight(500).TextColor(fg).SingleLine() })
+			}
+		})
+	}
+	if a.previewTab != 0 || !a.isBroll() || (a.step == 0 && a.bitmap == nil) {
 		return
 	}
-	ui.Row(c).Gap(6).FillWidth().Children(func() {
+	ui.Row(c).Gap(6).FillWidth().Role(ui.RoleNavigation).Label("分镜预览").Children(func() {
 		for i := range a.ensureShotStoryboard() {
 			k := studio.ImageStageKey(i)
-			b := ui.ButtonBase(c.Key("preview-slot-"+k)).Label(fmt.Sprintf("预览镜 %d", i+1)).Grow(1).Basis(0).Padding(7, 2).Radius(7).OnClick(func() { a.openPreview(k) })
+			st := a.statuses[a.shotID][k]
+			approved := st == "ready" && studio.Bool(studio.Obj(a.project.Record(a.shotID, k)["review"])["accepted"])
+			state := statusName(st)
+			if approved {
+				state = "已确认"
+			}
+			b := ui.ButtonBase(c.Key("preview-slot-" + k)).Column().Label(fmt.Sprintf("预览镜 %d", i+1)).Description(state).Tooltip(state).Grow(1).Basis(0).MinWidth(0).Padding(4).Gap(5).Radius(8).OnClick(func() { a.openPreview(k) })
 			bg, fg := colors.subCard, textMuted(c)
 			if a.previewStage == k {
-				b.Current(ui.CurrentItem)
+				b.Current(ui.CurrentItem).Border(1, colors.accentBorder)
 				bg, fg = colors.accentSoft, colors.accent
 			}
 			controlFace(c, b, bg, colors.hover)
-			b.Children(func() { ui.Text(c, fmt.Sprintf("镜 %d", i+1)).FontSize(px(c, 13)).TextColor(fg) })
+			b.Children(func() {
+				if thumb := a.fileThumb(studio.Str(a.project.Record(a.shotID, k)["path"])); thumb != nil {
+					ui.Image(c, thumb).FillWidth().Height(44).Radius(5).Fit(ui.Cover).Role(ui.RoleNone)
+				} else {
+					ui.Box(c).FillWidth().Height(44).Center().Children(func() { ui.Icon(c, iconImage).FontSize(18).TextColor(fg) })
+				}
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					if approved {
+						ui.Icon(c, iconCheck).FontSize(14).TextColor(colors.success)
+					}
+					ui.Text(c, fmt.Sprint(i+1)).FontSize(px(c, 13)).FontWeight(500).TextColor(fg)
+				})
+			})
 		}
 	})
 }
@@ -679,12 +687,12 @@ func (a *app) imageExample(c *ui.Context) {
 
 func (a *app) emptyPreview(c *ui.Context) {
 	colors := palette(c)
-	icon, title, hint := iconImage, "等待场景图", "在第 2 步上传或生成场景图。"
+	icon, title, hint := iconImage, "等待场景图", "上传实拍图，或根据场景描述生成。"
 	switch a.previewTab {
 	case 0:
 		if a.isBroll() {
 			title = fmt.Sprintf("等待第 %d 镜", a.storyboardSlot+1)
-			hint = "在第 2 步上传或生成分镜图。"
+			hint = "为这一镜上传照片，或根据分镜描述生成。"
 		}
 	case 1:
 		icon, title, hint = iconSound, "等待配音", "在第 3 步生成配音后试听。"
@@ -770,13 +778,29 @@ func (a *app) playback(c *ui.Context) {
 
 func (a *app) preview(c *ui.Context) {
 	colors := palette(c)
-	ui.Scroll(c.Key("preview-panel")).Label("产物预览").Width(360).FillHeight().Padding(20, 16).Gap(14).Background(colors.rail).BorderWidth(0, 0, 0, 1).BorderColor(hairline(c)).Children(func() {
+	width, _ := c.Size()
+	panelWidth := min(float32(440), max(float32(328), width*.275))
+	gap, top := float32(14), float32(20)
+	if compactSteps(c) {
+		gap, top = 10, 14
+	}
+	ui.Scroll(c.Key("preview-panel-"+a.projectID+":"+a.shotID+":"+a.previewStage)).Label("产物预览").Width(panelWidth).FillHeight().Padding(top, 16).Gap(gap).Background(colors.rail).BorderWidth(0, 0, 0, 1).BorderColor(hairline(c)).Children(func() {
 		r := a.project.Record(a.shotID, a.previewStage)
 		st := a.statuses[a.shotID][a.previewStage]
 		accepted := studio.Bool(studio.Obj(r["review"])["accepted"])
 		reference := a.sound != nil && !a.isPreviewingRecord("audio", r)
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Wrap().FillWidth().Children(func() {
-			ui.Text(c, "预览").Role(ui.RoleHeading).Level(2).FontSize(px(c, 18)).FontWeight(600).Grow(1).Basis(0).MinWidth(px(c, 40))
+			title := studio.StageTitle(a.previewStage)
+			if a.previewTab == 0 && a.isBroll() {
+				title = fmt.Sprintf("分镜 %d", a.storyboardSlot+1)
+			}
+			if a.previewTab == 0 && st == "empty" && a.step == 0 {
+				title = "素材预览"
+			}
+			if reference {
+				title = "试听"
+			}
+			ui.Text(c, title).Role(ui.RoleHeading).Level(2).FontSize(px(c, 18)).FontWeight(600).Grow(1).Basis(0).MinWidth(px(c, 40))
 			switch {
 			case reference:
 				statusPill(c, "参考录音", "accent")
@@ -791,7 +815,7 @@ func (a *app) preview(c *ui.Context) {
 			}
 		})
 		a.previewTabs(c)
-		if a.shot != nil && a.previewTab == 0 && st == "empty" && a.previewPath == "" && a.previewError == "" {
+		if a.step == 0 && a.previewTab == 0 && st == "empty" && a.previewPath == "" && a.previewError == "" {
 			a.imageExample(c)
 			return
 		}
@@ -799,7 +823,10 @@ func (a *app) preview(c *ui.Context) {
 		height := min(float32(568), max(float32(240), h-462))
 		if a.bitmap != nil {
 			width, rows := a.bitmap.Size()
-			height = min(height, 328*float32(rows)/float32(width))
+			if compactSteps(c) && a.isBroll() && c.Preferences().TextScale > 1.4 {
+				height = min(height, max(float32(128), h-580))
+			}
+			height = min(height, (panelWidth-33)*float32(rows)/float32(width))
 		} else if a.sound != nil {
 			height = 154
 		} else if a.player == nil {
@@ -825,6 +852,12 @@ func (a *app) preview(c *ui.Context) {
 			}
 		})
 		a.playback(c)
+		if a.previewError != "" {
+			iconButton(c, iconRefresh, "重新载入", false, false, func() { a.openPreview(a.previewStage) }).FillWidth()
+		}
+		if a.previewPath == "" && (st == "empty" || st == "stale" || st == "invalid") && a.previewTab == 0 && a.step == 1 {
+			iconButton(c, iconUpload, "上传当前画面", false, a.busy(), func() { a.chooseSceneSlot(a.storyboardSlot) }).FillWidth()
+		}
 		if a.previewPath == "" {
 			return
 		}
@@ -847,6 +880,14 @@ func (a *app) preview(c *ui.Context) {
 			}
 			ui.Text(c, hint).FontSize(px(c, 13)).TextColor(textMuted(c)).LineHeight(1.45)
 			iconButton(c, iconCheck, "满意，确认通过", true, a.busy() || !a.previewReady(a.previewStage, r), func() { a.review(a.previewStage, true) }).FillWidth()
+		}
+		if st == "ready" && accepted && !reference && a.previewTab != 3 && a.isPreviewingRecord(a.previewStage, r) {
+			ui.Row(c).Gap(8).Wrap().FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Button(c, "撤销确认").Disabled(a.busy()).OnClick(func() { a.review(a.previewStage, false) })
+				if a.isBroll() && a.previewTab == 0 && !a.imageStepReady() {
+					iconButton(c, iconArrow, "下一张待确认", false, false, func() { a.openPreview(a.nextImageStage()) })
+				}
+			})
 		}
 		ui.Row(c).Gap(10).AlignItems(ui.Center).FillWidth().Children(func() {
 			ui.Text(c, strings.ToUpper(strings.TrimPrefix(filepath.Ext(a.previewPath), "."))).FontSize(px(c, 13)).TextColor(textMuted(c)).Grow(1).SingleLine().Ellipsis("…").Tooltip(a.previewPath)

@@ -184,6 +184,18 @@ func TestFullFlowReuseReviewAndInvalidation(t *testing.T) {
 	if p.DisplayStatus(p.Script[0], "raw_export") == "ready" {
 		t.Fatal("deleted original is still marked as exported")
 	}
+	source := Str(p.Record("s01", "video")["path"])
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", source, "", true, true, func(string) {}); err == nil {
+		t.Fatal("export overwrote the editable source")
+	}
+	named := filepath.Join(dest, "春季新品-原片.mp4")
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", named, "", true, false, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ref.ID)
+	if err != nil || Str(p.Record("s01", "raw_export")["path"]) != named || Hash(named) != Hash(source) {
+		t.Fatal("named export did not preserve source and recorded location")
+	}
 	second, _ := p.Find("s02")
 	old := Str(p.Record("s02", "audio")["path"])
 	second["t"] = "修改台词"

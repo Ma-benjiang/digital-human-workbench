@@ -38,7 +38,7 @@ The tokens above describe dark mode. Light mode uses a cool gray canvas (#F5F5F9
 ## Layout
 
 - Start with two photographic examples of the same product. The presenter and product-only compositions explain the choice. Include the format name and asset requirements in text. Make the whole card selectable and mark the selection with a check and border.
-- At 1440 × 960, keep a 232-point project rail on the left, a flexible editor in the center and a 360-point preview on the right. Each pane scrolls independently. Keep the current step visible while the form scrolls.
+- Use a 244-point rail for the active project and its videos. Give the preview 27.5% of the window width, bounded to 328–440 points. Let the editor fill the center. Keep all four steps above the editor and preview. Pin the next action below the scrolling form.
 - At the 1120 × 720 minimum, shorten step labels, preserve their full accessible names and stack detailed controls. Allow actions to wrap. Keep the save action in the status bar so entering text leaves the editor in place.
 - Use 22 points of padding and 16 points between groups in a standard panel. Use 8–10 points between related controls. Corner radii are 16 for panels, 10 for inset groups and 8–10 for controls. Separate panes with one-point dividers. In high contrast mode, outline the panels and strengthen the control borders.
 
@@ -52,10 +52,12 @@ Use the violet waveform and play mark from [resources/icon.png](resources/icon.p
 
 ## Interaction
 
-- Offer local writing, uploads and review before account setup. Link a missing key to the provider that needs it. Keep optional samples and advanced settings collapsed until needed.
+- Start each project with one draft. Let people search and import from My projects. Adding a video opens a cancelable form for its title and optional script. Focus the script on creation and remember the project, video, step and storyboard frame between launches.
+- Offer local writing, uploads and review before account setup. Keep AI writing tools behind an explicit action and surface candidates or errors when they arrive. Link a missing key to the provider that needs it. Keep optional samples and advanced settings collapsed until needed.
 - Label the sample and the user’s reference photo above the image. Show the reference as soon as it is available. Fit project media proportionally. Selecting a scene image opens a larger view. Escape or the close button returns to the same image and preserves its review state.
-- Keep approval with the visible media. Open files paused when switching steps or preview tabs. Start playback from an explicit play or listen action. Pause when leaving the editor.
-- Name the action and provider before submission. Return a task to its project, video and affected step. Offer recovery in place when the original result is uncertain. Keep entered text through recovery.
+- Limit sample photography to setup. Name the current media and offer available alternatives. Pair numbered storyboard thumbnails with approval marks. Keep approval and undo with the visible media. Open files paused when switching steps or preview tabs. Start playback from an explicit play or listen action. Pause when leaving the editor.
+- Suggest editable MP4 filenames based on the video title and distinguish the finished video from the original in preview.
+- Name the action and provider before submission. Support search and status filters in history. Return a task to its project, video, affected step and interrupted frame. Offer recovery in place when the original result is uncertain. Keep entered text through recovery.
 - Announce status changes, expose the current page and step, and support keyboard save with Command-S or Control-S. High contrast strengthens text and focus outlines. Standard control feedback uses a 110 ms color transition. Reduced motion uses immediate changes and a static progress indicator.
 
 The runtime palette and shared controls live in [theme.go](theme.go). Review changes in both modes with both project formats, long Chinese labels, keyboard focus, 200% text, reduced motion and the minimum window size.

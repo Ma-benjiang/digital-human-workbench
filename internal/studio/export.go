@@ -44,6 +44,15 @@ func shouldKeepVideoAudio(p *Project, video M) bool {
 }
 
 func (s *Store) Export(ctx context.Context, project, shotID, folder, ffmpeg string, raw, overwrite bool, progress func(string)) error {
+	destination := filepath.Join(folder, strings.TrimSpace(shotID)+".mp4")
+	return s.ExportFile(ctx, project, shotID, destination, ffmpeg, raw, overwrite, progress)
+}
+
+func (s *Store) ExportFile(ctx context.Context, project, shotID, destination, ffmpeg string, raw, overwrite bool, progress func(string)) error {
+	if !strings.EqualFold(filepath.Ext(destination), ".mp4") {
+		return errors.New("请使用 .mp4 文件名")
+	}
+	folder := filepath.Dir(destination)
 	s.action.Lock()
 	s.mu.Lock()
 	if s.busy {
@@ -75,9 +84,14 @@ func (s *Store) Export(ctx context.Context, project, shotID, folder, ffmpeg stri
 			return e
 		}
 	}
-	destination := filepath.Join(folder, shotID+".mp4")
+	video := p.Record(shotID, "video")
+	if info, err := os.Stat(destination); err == nil {
+		if source, err := os.Stat(Str(video["path"])); err == nil && os.SameFile(source, info) {
+			return errors.New("请选择其他文件名，保留生成视频供后续编辑")
+		}
+	}
 	if Exists(destination) && !overwrite {
-		return fmt.Errorf("导出文件已存在：%s.mp4，请选择覆盖或另一个文件夹", shotID)
+		return fmt.Errorf("文件 %s 已存在，请选择其他名称或确认替换", filepath.Base(destination))
 	}
 	if e = os.MkdirAll(folder, 0700); e != nil {
 		return e
@@ -85,8 +99,7 @@ func (s *Store) Export(ctx context.Context, project, shotID, folder, ffmpeg stri
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	video := p.Record(shotID, "video")
-	progress("正在导出 " + shotID)
+	progress("正在导出 " + filepath.Base(destination))
 	if raw {
 		e = Copy(Str(video["path"]), destination)
 	} else {

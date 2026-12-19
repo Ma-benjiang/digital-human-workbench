@@ -7,6 +7,10 @@ func parseSVG(d string) *ui.SVG {
 }
 
 var (
+	iconChevron  = parseSVG(`<path d="m6 9 6 6 6-6"/>`)
+	iconSearch   = parseSVG(`<circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/>`)
+	iconEdit     = parseSVG(`<path d="M4 20l4.7-1L20 7.7a2.2 2.2 0 0 0 0-3.1l-.6-.6a2.2 2.2 0 0 0-3.1 0L5 15.3 4 20Zm10-13 4 4"/>`)
+	iconClose    = parseSVG(`<path d="M6 6l12 12M18 6 6 18"/>`)
 	iconSun      = parseSVG(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>`)
 	iconMoon     = parseSVG(`<path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/>`)
 	iconStudio   = parseSVG(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4l3 5m3-5 3 5M8 9v11"/>`)

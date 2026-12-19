@@ -241,6 +241,9 @@ func sectionHeader(c *ui.Context, icon *ui.SVG, title, subtitle string) {
 func navPill(c *ui.Context, icon *ui.SVG, label string, active, spinning bool, onClick func()) {
 	colors := palette(c)
 	b := ui.ButtonBase(c.Key("nav-"+label)).Padding(10, 14).Gap(8).Radius(10).Label(label).OnClick(onClick)
+	if c.Preferences().TextScale > 1.45 {
+		b.Padding(10, 8)
+	}
 	bg, fg := colors.rail, textMuted(c)
 	if active {
 		b.Current(ui.CurrentPage)
@@ -252,7 +255,7 @@ func navPill(c *ui.Context, icon *ui.SVG, label string, active, spinning bool, o
 	b.Children(func() {
 		if spinning {
 			busyMark(c, 17, "正在制作")
-		} else {
+		} else if c.Preferences().TextScale <= 1.45 {
 			ui.Icon(c, icon).FontSize(px(c, 17)).TextColor(fg)
 		}
 		ui.Text(c, label).FontSize(px(c, 14)).FontWeight(500).SingleLine().TextColor(fg)

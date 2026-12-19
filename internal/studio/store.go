@@ -488,6 +488,18 @@ func DefaultBrollStoryboard() []M {
 		},
 	}
 }
+func DraftScript(broll bool) string {
+	if broll {
+		return "请填写本条画外音旁白文案。"
+	}
+	return "请填写本条口播文案。"
+}
+
+func DefaultTalkingHeadShot(id, title string) M {
+	return M{"id": id, "title": title, "t": DraftScript(false),
+		"scene": "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。", "motion": "自然眨眼、轻微点头、小幅手势。"}
+}
+
 func DefaultBrollShot(id, title string) M {
 	if strings.TrimSpace(id) == "" {
 		id = "s01"
@@ -499,7 +511,7 @@ func DefaultBrollShot(id, title string) M {
 	shot := M{
 		"id":           id,
 		"title":        title,
-		"t":            "请填写本条画外音旁白文案。",
+		"t":            DraftScript(true),
 		"scene":        Str(sb[0]["scene"]),
 		"storyboard":   sb,
 		"sound_design": "以细腻真实的商品物理环境声为主，搭配一点极轻舒缓的氛围纯音乐配乐，绝对无人声对白",
@@ -530,7 +542,7 @@ func (s *Store) createWithMode(name, mode string) (ProjectRef, error) {
 		}
 		initialScript = []M{DefaultBrollShot("s01", "第一条旁白带货")}
 	} else {
-		initialScript = []M{{"id": "s01", "title": "第一条口播", "t": "请填写本条口播文案。", "scene": "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。", "motion": "自然眨眼、轻微点头、小幅手势。"}}
+		initialScript = []M{DefaultTalkingHeadShot("s01", "第一条口播")}
 	}
 	if e := Write(filepath.Join(dir, "project.json"), cfg); e != nil {
 		return ProjectRef{}, e

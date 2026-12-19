@@ -483,25 +483,35 @@ func (a *app) openJob(job studio.Job) {
 	switch job.Stage {
 	case "enroll":
 		a.step = 0
+		a.previewForStep()
 		if st := a.project.StageRecord("project", "enroll")["status"]; st == "uncertain" || st == "submitting" {
 			a.tab = "账号设置"
 		}
 	case "audio", "video":
 		a.step = 2
 		a.openPreview(job.Stage)
-	case "export":
+	case "export", "raw_export":
 		a.step = 3
-		a.openPreview("export")
+		a.openPreview(job.Stage)
+	case "text":
+		a.step = 1
+		a.showDrafts = true
+		a.previewForStep()
 	default:
 		a.step = 1
 		stage := job.Stage
 		if stage == "storyboard_images" {
 			stage = "image"
+			missing := false
 			for i := range a.ensureShotStoryboard() {
 				key := studio.ImageStageKey(i)
-				if a.statuses[a.shotID][key] != "ready" {
+				status := a.statuses[a.shotID][key]
+				if stageLocked(status) {
 					stage = key
 					break
+				}
+				if !missing && status != "ready" {
+					stage, missing = key, true
 				}
 			}
 		}
@@ -517,72 +527,6 @@ func (a *app) revealJobStage(el ui.Element, stage string) {
 		el.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
 		a.revealStage = ""
 	}
-}
-
-func (a *app) taskView(c *ui.Context) {
-	colors := palette(c)
-	projects := make(map[string]string, len(a.refs))
-	for _, ref := range a.refs {
-		projects[ref.ID] = ref.Name
-	}
-	ui.Scroll(c.Key("tasks-view")).Grow(1).FillHeight().Padding(28, 32).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Role(ui.RoleMain).FillWidth().MaxWidth(990).Gap(16).Children(func() {
-			ui.Row(c).Gap(16).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
-					ui.Text(c, "任务记录").Role(ui.RoleHeading).Level(1).FontSize(px(c, 28)).FontWeight(600).LineHeight(1.15)
-					if a.store.Busy() {
-						ui.Text(c, "暂停只停止本机等待，云端任务可能仍在进行并计费。").TextColor(colors.warning)
-					}
-				})
-				if a.store.Busy() && !a.working {
-					iconButton(c, iconPause, "暂停本机等待", false, false, a.engine.Pause)
-				}
-			})
-			for i := len(a.jobs) - 1; i >= 0; i-- {
-				job := a.jobs[i]
-				name, available := projects[job.Project]
-				if !available {
-					name = "项目已移除"
-				} else if len(job.IDs) > 0 && job.Stage != "text" && job.Stage != "enroll" {
-					id := job.IDs[0]
-					if job.Project == a.projectID && a.project != nil {
-						if sh, err := a.project.Find(id); err == nil && studio.Str(sh["title"]) != "" {
-							id = studio.Str(sh["title"])
-						}
-					}
-					name += " · " + id
-				}
-				card(c.Key(job.ID)).Padding(16).Gap(8).Children(func() {
-					ui.Text(c, name).FontSize(px(c, 14)).FontWeight(600)
-					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).FillWidth().Children(func() {
-						ui.Text(c, stageNames[job.Stage]).FontSize(px(c, 15)).Bold()
-						statusPill(c, statusName(job.Status), statusKind(job.Status, job.Status == "completed"))
-						ui.Spacer(c)
-						if !job.Started.IsZero() {
-							ui.Text(c, job.Started.Local().Format("2006-01-02 15:04")).FontFeatures("tnum").FontSize(px(c, 13)).TextColor(textMuted(c))
-						}
-					})
-					if job.Message != "" && job.Message != statusName(job.Status) {
-						ui.Text(c, job.Message).FontSize(px(c, 13)).TextColor(textMuted(c))
-					}
-					ui.Row(c).Gap(8).Wrap().Children(func() {
-						ui.Button(c, "回到对应项目").Description(name + " · " + stageNames[job.Stage]).Disabled(a.working || !available).OnClick(func() { a.openJob(job) })
-						if available && (job.Status == "queued" || job.Status == "interrupted") {
-							iconButton(c, iconRefresh, "继续未完成任务", true, a.busy(), func() { a.continueJob(job) })
-						}
-					})
-				})
-			}
-			if len(a.jobs) == 0 {
-				ui.Column(c).FillWidth().Center().Padding(60, 32).Gap(14).Children(func() {
-					ui.Box(c).Size(66, 66).Radius(21).Center().Background(colors.accentSoft).Children(func() { ui.Icon(c, iconHistory).FontSize(30).TextColor(colors.accent) })
-					ui.Text(c, "还没有任务记录").FontSize(px(c, 19)).Bold()
-					ui.Text(c, "开始生成后，可在这里查看进度、恢复中断的任务。").TextAlign(ui.Center).LineHeight(1.5).FontSize(px(c, 14)).TextColor(textMuted(c))
-					iconButton(c, iconStudio, "前往创作", true, false, func() { a.switchTab("开始创作") }).MarginTop(6)
-				})
-			}
-		})
-	})
 }
 
 func (a *app) downloadFFmpeg() {
