@@ -1375,7 +1375,7 @@ func (a *app) export() {
 	})
 }
 
-const appVersion = "0.1.0"
+const appVersion = "0.2.0"
 
 func main() {
 	mygo.App.SetName("数字人口播工作台")
