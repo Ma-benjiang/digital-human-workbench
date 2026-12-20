@@ -3,159 +3,110 @@ package studio
 import (
 	"errors"
 	"fmt"
-	"net/url"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"koubo.workbench/internal/providers"
 )
 
-func NormalizeConfig(c M) M {
-	out := DefaultConfig()
-	if c == nil {
-		return out
-	}
-	src := Clone(c)
-	for _, key := range []string{"name", "avatar", "voice_reference", "product_image", "brief", "style_reference", "hook_type", "ratio", "resolution"} {
-		if v, ok := src[key]; ok {
-			out[key] = v
-		}
-	}
-	if Str(src["mode"]) != "" {
-		out["mode"] = providers.NormalizeMode(Str(src["mode"]))
-	}
-	if Str(src["voiceover_audio_mode"]) != "" {
-		out["voiceover_audio_mode"] = providers.NormalizeVoiceoverAudioMode(Str(src["voiceover_audio_mode"]))
-	}
-	if out["ratio"] == "" || out["ratio"] == nil {
-		out["ratio"] = "9:16"
-	}
-	if out["resolution"] == "" || out["resolution"] == nil {
-		out["resolution"] = "768P"
-	}
-	if len(Obj(src["output"])) > 0 {
-		dstOut := Obj(out["output"])
-		for k, v := range Obj(src["output"]) {
-			dstOut[k] = v
-		}
-		dstOut["duration"] = 15
-	}
+var modelStages = []string{"text", "image", "voice", "video"}
 
-	tp := providers.NormalizeVendor(Str(src["text_provider"]))
-	if tp == "" {
-		tp = "aliyun"
+// Model choices are shared by all projects. Only the explicit selections are
+// persisted. Service URLs and credentials are never read from project files.
+func ModelSettings(c M) M {
+	settings := M{}
+	for _, stage := range modelStages {
+		v := Str(c[stage+"_provider"])
+		params := Obj(Obj(c[stage+"s"])[v])
+		settings[stage] = M{"provider": v, "model": strings.TrimSpace(Str(params["model"]))}
 	}
-	out["text_provider"] = tp
-	mergeVendorGroup(Obj(out["texts"]), Obj(src["texts"]))
-
-	ip := providers.NormalizeVendor(Str(src["image_provider"]))
-	if ip == "" {
-		ip = "aliyun"
-	}
-	out["image_provider"] = ip
-	mergeVendorGroup(Obj(out["images"]), Obj(src["images"]))
-
-	vp := providers.NormalizeVendor(Str(src["voice_provider"]))
-	if vp == "" {
-		vp = "aliyun"
-	}
-	out["voice_provider"] = vp
-	mergeVendorGroup(Obj(out["voices"]), Obj(src["voices"]))
-
-	vdp := providers.NormalizeVendor(Str(src["video_provider"]))
-	if vdp == "" {
-		vdp = "minimax"
-	}
-	out["video_provider"] = vdp
-	mergeVendorGroup(Obj(out["videos"]), Obj(src["videos"]))
-	vModel := Str(Obj(Obj(out["videos"])[vdp])["model"])
-	cap := providers.Describe(vdp, "video", vModel)
-	if len(cap.Resolutions) > 0 && !contains(cap.Resolutions, Str(out["resolution"])) {
-		if vdp == "minimax" {
-			out["resolution"] = "768P"
-		} else {
-			out["resolution"] = "720P"
-		}
-	}
-	return out
+	return settings
 }
 
-func mergeVendorGroup(dst, src M) {
-	for k, raw := range src {
-		nv := providers.NormalizeVendor(k)
-		if nv == "" {
+func validateModels(settings M) error {
+	for _, stage := range modelStages {
+		choice := Obj(settings[stage])
+		v, model := Str(choice["provider"]), Str(choice["model"])
+		if v == "" && model == "" {
 			continue
 		}
-		target := Obj(dst[nv])
-		for fk, fv := range Obj(raw) {
-			if fv != nil {
-				target[fk] = fv
-			}
+		if providers.NormalizeVendor(v) == "" {
+			return errUnsupportedVendor
 		}
-		dst[nv] = target
+		if model == "" || !providers.Describe(v, stage, model).Ready {
+			return fmt.Errorf("请选择%s支持的%s模型", providers.VendorLabel(v), StageTitle(stage))
+		}
 	}
+	return nil
 }
 
 func ValidateConfig(c M) error {
 	if hasSecret(c) {
 		return errors.New("密钥必须保存在系统密钥库，不能写入工程配置")
 	}
-	for _, k := range []string{"text_provider", "image_provider", "voice_provider", "video_provider"} {
-		if !contains(providers.SupportedVendors, Str(c[k])) {
-			return errors.New("仅支持阿里百炼、MiniMax、字节火山引擎")
-		}
-	}
-	for _, group := range []struct{ key, active string }{
-		{"texts", Str(c["text_provider"])},
-		{"images", Str(c["image_provider"])},
-		{"voices", Str(c["voice_provider"])},
-		{"videos", Str(c["video_provider"])},
-	} {
-		m := Obj(c[group.key])
-		if len(m) == 0 {
-			return errors.New("缺少供应商配置：" + group.key)
-		}
-		for k, v := range m {
-			if !contains(providers.SupportedVendors, k) {
-				return errors.New("不支持的供应商：" + k)
-			}
-			if err := validateEndpoint(Obj(v)); err != nil {
-				return err
-			}
-		}
-		if _, ok := m[group.active]; !ok {
-			return errors.New("缺少当前所选供应商配置")
-		}
+	if c["mode"] != providers.ModeTalkingHead && c["mode"] != providers.ModeVoiceoverBroll {
+		return errors.New("项目制作方式缺失或无效")
 	}
 	if !contains([]string{"9:16", "16:9", "1:1", "3:4", "4:3"}, Str(c["ratio"])) {
 		return errors.New("画幅比例无效")
 	}
-	return nil
-}
-func validateEndpoint(c M) error {
-	if Str(c["model"]) == "" {
-		return errors.New("模型名称不能为空")
+	if !contains([]string{"480P", "720P", "768P", "1080P", "2K", "4K"}, Str(c["resolution"])) {
+		return errors.New("分辨率无效")
 	}
-	u, err := url.Parse(Str(c["base_url"]))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
-		return errors.New("接口地址须为 HTTPS，或本机 HTTP 地址；不要在地址中放密钥")
-	}
-	return nil
+	return validateModels(ModelSettings(c))
 }
+
 func (s *Store) Defaults() (M, error) {
 	c := DefaultConfig()
-	f := filepath.Join(s.Dir, "defaults.json")
-	if Exists(f) {
-		var raw M
-		if err := Read(f, &raw); err != nil {
-			return nil, err
-		}
-		c = NormalizeConfig(raw)
+	file := filepath.Join(s.Dir, "models.json")
+	if !Exists(file) {
+		return c, nil
 	}
+	var settings M
+	if err := Read(file, &settings); err != nil {
+		return nil, err
+	}
+	// An unavailable speech model must not lock projects out of the settings page.
+	voice := Obj(settings["voice"])
+	if v := providers.NormalizeVendor(Str(voice["provider"])); v != "" && !providers.Describe(v, "voice", Str(voice["model"])).Ready {
+		delete(settings, "voice")
+	}
+	if err := validateModels(settings); err != nil {
+		return nil, err
+	}
+	for _, stage := range modelStages {
+		choice := Obj(settings[stage])
+		v, model := Str(choice["provider"]), Str(choice["model"])
+		if v == "" {
+			continue
+		}
+		c[stage+"_provider"] = v
+		params := Obj(Obj(c[stage+"s"])[v])
+		params["model"] = model
+	}
+	matchResolution(c)
 	return c, nil
 }
-func (s *Store) SaveDefaults(c M) error {
+
+func matchResolution(c M) {
+	v := Str(c["video_provider"])
+	model := Str(Obj(Obj(c["videos"])[v])["model"])
+	valid := providers.Describe(v, "video", model).Resolutions
+	if len(valid) == 0 || slices.Contains(valid, Str(c["resolution"])) {
+		return
+	}
+	for _, resolution := range []string{"720P", "768P", "1080P"} {
+		if slices.Contains(valid, resolution) {
+			c["resolution"] = resolution
+			return
+		}
+	}
+}
+
+func (s *Store) SaveModels(c M) error {
 	s.action.Lock()
 	defer s.action.Unlock()
 	if s.Busy() {
@@ -164,22 +115,34 @@ func (s *Store) SaveDefaults(c M) error {
 	if err := ValidateConfig(c); err != nil {
 		return err
 	}
-	c = Clone(c)
-	for _, k := range []string{"name", "mode", "voiceover_audio_mode", "avatar", "voice_reference", "product_image", "brief", "style_reference", "hook_type"} {
-		delete(c, k)
-	}
-	base := DefaultConfig()
-	for k, v := range c {
-		base[k] = v
-	}
-	return Write(filepath.Join(s.Dir, "defaults.json"), base)
+	return Write(filepath.Join(s.Dir, "models.json"), ModelSettings(c))
 }
+
+func projectFields(c M) M {
+	fields := maps.Clone(c)
+	for _, stage := range modelStages {
+		delete(fields, stage+"_provider")
+		delete(fields, stage+"s")
+	}
+	return fields
+}
+
 func (p *Project) Invalidate() error {
-	stages := append(append([]string{}, AllShotCheckStages...), "export", "raw_export")
+	stages := append(append([]string{}, AllShotCheckStages...), "export")
 	for _, shot := range p.Script {
 		for _, stage := range stages {
 			r := p.Record(Str(shot["id"]), stage)
 			if r["status"] == "ready" && !p.FingerprintMatches(shot, stage, Str(r["fingerprint"])) {
+				// A transcript change requires listening again, not importing the
+				// same recording again. Require still verifies the original bytes.
+				if stage == "audio" && r["provider"] == "local" {
+					r["fingerprint"] = p.Fingerprint(shot, stage)
+					r["review"] = M{"accepted": false}
+					continue
+				}
+				if stage == "video" && Bool(Obj(r["review"])["accepted"]) {
+					p.keepPreviousVideo(Str(shot["id"]))
+				}
 				r["status"] = "stale"
 				r["review"] = M{"accepted": false}
 				r["message"] = "输入已变化，旧文件保留"
@@ -189,10 +152,8 @@ func (p *Project) Invalidate() error {
 	return p.Save()
 }
 func (p *Project) Unresolved() bool {
-	for _, stage := range []string{"text", "enroll"} {
-		if contains([]string{"submitting", "pending", "uncertain", "download_failed"}, Str(p.StageRecord("project", stage)["status"])) {
-			return true
-		}
+	if contains([]string{"submitting", "pending", "uncertain", "download_failed"}, Str(p.StageRecord("project", "enroll")["status"])) {
+		return true
 	}
 	for _, shot := range p.Script {
 		for _, st := range AllShotCheckStages {
@@ -241,9 +202,6 @@ func (s *Store) Review(project, id, stage string, accepted bool) error {
 	r["review"] = M{"accepted": accepted, "at": time.Now().UTC()}
 	return p.Save()
 }
-func (s *Store) ImportScene(project, id, file string) error {
-	return s.ImportSceneSlot(project, id, 0, file)
-}
 func (s *Store) ImportSceneSlot(project, id string, slotIdx int, file string) error {
 	s.action.Lock()
 	defer s.action.Unlock()
@@ -283,6 +241,9 @@ func (s *Store) importSceneSlot(project, id string, slotIdx int, file, source st
 	if e != nil {
 		return e
 	}
+	if (!p.IsVoiceoverBroll() && slotIdx != 0) || (p.IsVoiceoverBroll() && slotIdx >= len(p.ShotStoryboard(shot))) {
+		return errors.New("分镜序号不存在")
+	}
 	stKey := ImageStageKey(slotIdx)
 	if status := Str(p.Record(id, stKey)["status"]); status == "pending" || status == "submitting" || status == "uncertain" || status == "download_failed" {
 		return errors.New("该分镜仍有未解决的生图任务，请先查询或恢复")
@@ -300,16 +261,12 @@ func (s *Store) importSceneSlot(project, id string, slotIdx int, file, source st
 		return e
 	}
 	rel, _ := filepath.Rel(p.Ref.Root, target)
-	if slotIdx == 0 {
-		shot["image_override"] = rel
-	}
 	if p.IsVoiceoverBroll() {
 		sb := p.ShotStoryboard(shot)
-		if slotIdx >= len(sb) {
-			return errors.New("分镜序号不存在")
-		}
 		sb[slotIdx]["image_override"] = rel
 		shot["storyboard"] = sb
+	} else {
+		shot["image_override"] = rel
 	}
 	if e = Write(filepath.Join(p.Ref.Root, "script.json"), p.Script); e != nil {
 		return e
@@ -341,15 +298,14 @@ func (s *Store) reuseShotImageSlotLocked(p *Project, shot M, slotIdx int, from s
 		return e
 	}
 	rel, _ := filepath.Rel(p.Ref.Root, target)
-	if slotIdx == 0 {
-		shot["image_override"] = rel
-	}
 	if p.IsVoiceoverBroll() {
 		sb := p.ShotStoryboard(shot)
 		if slotIdx < len(sb) {
 			sb[slotIdx]["image_override"] = rel
 			shot["storyboard"] = sb
 		}
+	} else {
+		shot["image_override"] = rel
 	}
 	p.Put(id, stKey, M{
 		"status":      "ready",
@@ -364,7 +320,7 @@ func (s *Store) reuseShotImageSlotLocked(p *Project, shot M, slotIdx int, from s
 }
 
 func (s *Store) approvedSceneSet(p *Project, shot M) ([]M, error) {
-	if !p.IsVoiceoverBroll() {
+	if !p.IsVoiceoverBroll() || p.SingleProduct(shot) {
 		r, err := p.Require(shot, "image", true)
 		if err != nil {
 			return nil, err
@@ -411,7 +367,7 @@ func (s *Store) ReuseScene(project, id, from string) error {
 	if e != nil {
 		return e
 	}
-	if p.IsVoiceoverBroll() {
+	if p.IsVoiceoverBroll() && !p.SingleProduct(shot) {
 		dstSB := p.ShotStoryboard(shot)
 		if len(srcRecs) < len(dstSB) {
 			return fmt.Errorf("源条目仅通过 %d 张分镜图，目标需要 %d 张", len(srcRecs), len(dstSB))
@@ -457,9 +413,7 @@ func (s *Store) Resolve(project, id, stage, taskID string, abandon bool) error {
 		r["task_id"] = strings.TrimSpace(taskID)
 		r["status"] = "pending"
 		if stage == "enroll" && r["provider"] == "minimax" {
-			r["status"] = "ready"
-			r["voice_id"] = strings.TrimSpace(taskID)
-			Obj(p.State["voices"])[p.VoiceKey()] = M{"voice_id": strings.TrimSpace(taskID)}
+			p.bindVoice(r, strings.TrimSpace(taskID))
 		}
 	}
 	return p.Save()
@@ -488,8 +442,8 @@ func hasSecret(v any) bool {
 
 // Imported JSON is editable data, so malformed state must fail before any POST.
 func validateProject(p *Project) error {
-	if p.Config == nil || hasSecret(p.Config) {
-		return errors.New("工程配置为空或包含明文密钥，请移除配置中的密钥后导入")
+	if err := ValidateConfig(p.Config); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, shot := range p.Script {
@@ -497,16 +451,20 @@ func validateProject(p *Project) error {
 		if !validID.MatchString(id) || seen[id] {
 			return errors.New("口播条目 ID 无效或重复")
 		}
+		if _, ok := shot["t"].(string); !ok {
+			return errors.New("口播条目缺少台词字段")
+		}
+		if p.IsVoiceoverBroll() && len(p.ShotStoryboard(shot)) == 0 {
+			return errInvalidStoryboard
+		}
 		seen[id] = true
 	}
 	if p.State == nil {
 		return errors.New("任务状态损坏，未覆盖原文件")
 	}
-	for _, key := range []string{"shots", "voices", "seedance_assets"} {
-		if v := p.State[key]; v != nil {
-			if _, ok := v.(map[string]any); !ok {
-				return errors.New("任务状态结构损坏：" + key)
-			}
+	for _, key := range []string{"shots", "voices"} {
+		if _, ok := p.State[key].(M); !ok {
+			return errors.New("任务状态结构损坏：" + key)
 		}
 	}
 	for _, v := range Obj(p.State["shots"]) {

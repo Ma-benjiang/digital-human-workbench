@@ -89,7 +89,7 @@ func (a *app) taskView(c *ui.Context) {
 				ui.Spacer(c)
 				ui.Column(c).Width(px(c, 285)).Children(func() { searchField(c, &a.taskQuery, "搜索项目、视频或任务") })
 			})
-			ui.Scroll(c.Key("history-"+filter+"-"+a.taskQuery)).Grow(1).FillWidth().MinHeight(0).Gap(10).Padding(3, 4, 22, 3).Children(func() {
+			ui.Scroll(c.Key("history-"+filter+"-"+a.taskQuery)).Grow(1).FillWidth().MinHeight(0).Gap(0).Padding(3, 4, 22, 3).Children(func() {
 				matched := 0
 				for i := len(a.jobs) - 1; i >= 0; i-- {
 					job := a.jobs[i]
@@ -106,7 +106,7 @@ func (a *app) taskView(c *ui.Context) {
 				if matched == 0 {
 					ui.Column(c).FillWidth().Center().Padding(36, 10).Gap(14).Children(func() {
 						ui.Text(c, "没有匹配的任务").Role(ui.RoleStatus).TextColor(textMuted(c))
-						ui.Button(c, "显示全部任务").OnClick(func() { a.taskFilter = ""; a.taskQuery = "" })
+						quietButton(c, iconList, "显示全部任务", false, func() { a.taskFilter = ""; a.taskQuery = "" })
 					})
 				}
 			})
@@ -118,6 +118,13 @@ type historyItem struct {
 	title, name, problem string
 	icon                 *ui.SVG
 	locked, resolved     bool
+}
+
+func performanceStage(p *studio.Project, id string) string {
+	if stageLocked(studio.Str(p.Record(id, "audio")["status"])) {
+		return "audio"
+	}
+	return "video"
 }
 
 func describeJob(job studio.Job, p *studio.Project, refs []studio.ProjectRef) historyItem {
@@ -132,7 +139,7 @@ func describeJob(job studio.Job, p *studio.Project, refs []studio.ProjectRef) hi
 		row.icon = iconScript
 	case "audio", "enroll":
 		row.icon = iconSound
-	case "export", "raw_export":
+	case "export":
 		row.icon = iconDownload
 	}
 	if p == nil {
@@ -181,6 +188,9 @@ func describeJob(job studio.Job, p *studio.Project, refs []studio.ProjectRef) hi
 		}
 	}
 	stages := []string{job.Stage}
+	if job.Stage == "performance" {
+		stages[0] = performanceStage(p, job.IDs[0])
+	}
 	if job.Stage == "storyboard_images" {
 		stages = studio.AllShotImageStages[:len(p.ShotStoryboard(shot))]
 	}
@@ -194,15 +204,14 @@ func describeJob(job studio.Job, p *studio.Project, refs []studio.ProjectRef) hi
 }
 
 func (a *app) historyRow(c *ui.Context, job studio.Job, item historyItem) {
-	colors := palette(c)
-	card(c).Padding(17, 20).Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Padding(spaceLG, spaceSM).Gap(spaceSM).BorderWidth(0, 0, 1, 0).BorderColor(hairline(c)).Children(func() {
 		row := ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center)
 		if c.Preferences().TextScale > 1.35 {
 			row.Column().Gap(12).AlignItems(ui.Stretch)
 		}
 		row.Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(46, 46).Radius(12).Center().Background(colors.subCard).Children(func() { ui.Icon(c, item.icon).FontSize(22).TextColor(colors.accent) })
+				ui.Icon(c, item.icon).FontSize(22).TextColor(textMuted(c))
 				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 						ui.Text(c, item.title).FontSize(px(c, 16)).FontWeight(600)
@@ -233,8 +242,8 @@ func (a *app) historyRow(c *ui.Context, job studio.Job, item historyItem) {
 				} else if job.Status == "failed" {
 					label = "查看问题"
 				}
-				iconButton(c, iconArrow, label, item.locked && !a.busy(), a.working, func() { a.openJob(job) }).Description(item.name + " · " + item.title)
-				if !item.resolved && !item.locked && len(job.IDs) == 1 && (job.Status == "interrupted" || job.Status == "queued" && !a.store.Busy()) {
+				iconButton(c, iconArrow, label, false, a.working, func() { a.openJob(job) }).Description(item.name + " · " + item.title)
+				if job.Stage != "performance" && !item.resolved && !item.locked && len(job.IDs) == 1 && (job.Status == "interrupted" || job.Status == "queued" && !a.store.Busy()) {
 					iconButton(c, iconRefresh, "继续未完成任务", false, a.busy(), func() { a.continueJob(job) })
 				}
 			})

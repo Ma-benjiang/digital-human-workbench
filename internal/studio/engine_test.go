@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/zalando/go-keyring"
-	"koubo.workbench/internal/media"
 	"koubo.workbench/internal/providers"
 	"os"
 	"path/filepath"
@@ -45,6 +44,22 @@ func (f fakeAdapter) Submit(ctx context.Context, in providers.Input) (providers.
 func (f fakeAdapter) Poll(ctx context.Context, stage, id string) (providers.Result, error) {
 	return f.poll(stage, id)
 }
+func configureTestModels(t *testing.T, s *Store) {
+	t.Helper()
+	c := DefaultConfig()
+	for stage, model := range map[string]string{"text": "qwen-plus", "image": "qwen-image-3.0-pro", "voice": "qwen-audio-3.1-tts-plus", "video": "MiniMax-H3-Lite"} {
+		vendor := "aliyun"
+		if stage == "video" {
+			vendor = "minimax"
+		}
+		c[stage+"_provider"] = vendor
+		Obj(Obj(c[stage+"s"])[vendor])["model"] = model
+	}
+	if err := s.SaveModels(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func fixture(t *testing.T) (*Store, *Engine, ProjectRef) {
 	t.Helper()
 	s, e := New(t.TempDir(), &memoryVault{values: map[string]string{}})
@@ -56,15 +71,11 @@ func fixture(t *testing.T) (*Store, *Engine, ProjectRef) {
 			t.Fatal(e)
 		}
 	}
-	r, e := s.Create("中文产品")
+	r, e := s.CreateProject("中文产品", providers.ModeTalkingHead)
 	if e != nil {
 		t.Fatal(e)
 	}
-	p, _ := s.Load(r.ID)
-	Obj(Obj(p.Config["voices"])["aliyun"])["voice_id"] = "existing-voice"
-	if e = s.SaveConfig(r.ID, p.Config); e != nil {
-		t.Fatal(e)
-	}
+	configureTestModels(t, s)
 	engine := NewEngine(s)
 	engine.PollInterval = time.Millisecond
 	engine.Measure = func(string) (float64, error) { return 12, nil }
@@ -100,6 +111,11 @@ func TestFullFlowReuseReviewAndInvalidation(t *testing.T) {
 	s, e, ref := fixture(t)
 	p, _ := s.Load(ref.ID)
 	shot := Clone(p.Script[0])
+	shot["t"], shot["use_reference"], shot["voice_provider"], shot["voice_id"] = "第一条卖点", true, "aliyun", "existing-voice"
+	shot["voice_model"] = p.VoiceConfig()["model"]
+	if err := s.SaveScene(ref.ID, shot); err != nil {
+		t.Fatal(err)
+	}
 	shot["id"] = "s02"
 	shot["t"] = "第二条卖点"
 	if err := s.SaveScene(ref.ID, shot); err != nil {
@@ -168,32 +184,32 @@ func TestFullFlowReuseReviewAndInvalidation(t *testing.T) {
 		t.Fatal(calls)
 	}
 	dest := t.TempDir()
-	if err := s.Export(context.Background(), ref.ID, "s01", dest, "", true, false, func(string) {}); err != nil {
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", filepath.Join(dest, "s01.mp4"), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Export(context.Background(), ref.ID, "s01", dest, "", true, false, func(string) {}); err == nil {
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", filepath.Join(dest, "s01.mp4"), false, nil); err == nil {
 		t.Fatal("silently overwrote export")
 	}
 	p, _ = s.Load(ref.ID)
-	if p.DisplayStatus(p.Script[0], "raw_export") != "ready" {
+	if p.DisplayStatus(p.Script[0], "export") != "ready" {
 		t.Fatal("saved original is missing from the export status")
 	}
 	if err := os.Remove(filepath.Join(dest, "s01.mp4")); err != nil {
 		t.Fatal(err)
 	}
-	if p.DisplayStatus(p.Script[0], "raw_export") == "ready" {
+	if p.DisplayStatus(p.Script[0], "export") == "ready" {
 		t.Fatal("deleted original is still marked as exported")
 	}
 	source := Str(p.Record("s01", "video")["path"])
-	if err := s.ExportFile(context.Background(), ref.ID, "s01", source, "", true, true, func(string) {}); err == nil {
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", source, true, nil); err == nil {
 		t.Fatal("export overwrote the editable source")
 	}
 	named := filepath.Join(dest, "春季新品-原片.mp4")
-	if err := s.ExportFile(context.Background(), ref.ID, "s01", named, "", true, false, func(string) {}); err != nil {
+	if err := s.ExportFile(context.Background(), ref.ID, "s01", named, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s.Load(ref.ID)
-	if err != nil || Str(p.Record("s01", "raw_export")["path"]) != named || Hash(named) != Hash(source) {
+	if err != nil || Str(p.Record("s01", "export")["path"]) != named || Hash(named) != Hash(source) {
 		t.Fatal("named export did not preserve source and recorded location")
 	}
 	second, _ := p.Find("s02")
@@ -356,17 +372,17 @@ func TestVaultFailureAndSecretIsolation(t *testing.T) {
 	}
 	c := DefaultConfig()
 	c["api_key"] = "do-not-save"
-	if err = s.SaveDefaults(c); err == nil {
+	if err = s.SaveModels(c); err == nil {
 		t.Fatal("accepted plaintext secret")
 	}
-	if Exists(filepath.Join(s.Dir, "defaults.json")) {
+	if Exists(filepath.Join(s.Dir, "models.json")) {
 		t.Fatal("secret was written")
 	}
 }
 func TestDraftValidationDoesNotOverwriteScripts(t *testing.T) {
 	s, _, ref := fixture(t)
 	p, _ := s.Load(ref.ID)
-	if err := p.AddDrafts(`[{"title":"test","t":""}]`, 1); err == nil {
+	if err := p.SaveDraftCandidates(`[{"title":"test","spoken_text":""}]`, 1); err == nil {
 		t.Fatal("accepted empty draft")
 	}
 	p, _ = s.Load(ref.ID)
@@ -429,40 +445,60 @@ func TestNoKeysInProjectOrSnapshots(t *testing.T) {
 	}
 }
 
-func TestOnlyThreeVendorsAndMigration(t *testing.T) {
-	v := &memoryVault{values: map[string]string{"ARK_API_KEY": "legacy-ark-key"}}
-	dir := t.TempDir()
-	s, err := New(dir, v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.HasKey("VOLCENGINE_API_KEY") {
-		t.Fatal("ARK_API_KEY must not fill VOLCENGINE_API_KEY")
-	}
-	for _, oldKey := range []string{"ARK_API_KEY", "MIMO_API_KEY", "DOUBAO_API_KEY", "TEXT_API_KEY"} {
-		if err := s.SaveKey(oldKey, "x"); err == nil {
-			t.Fatalf("expected SaveKey to reject %s", oldKey)
+func TestRejectIncompleteProjectWithoutRewriting(t *testing.T) {
+	s, _, ref := fixture(t)
+	config := filepath.Join(ref.Root, "project.json")
+	script := filepath.Join(ref.Root, "script.json")
+	for _, field := range []string{"mode", "ratio", "resolution"} {
+		cfg := projectFields(DefaultConfig())
+		delete(cfg, field)
+		if err := Write(config, cfg); err != nil {
+			t.Fatal(err)
+		}
+		before := Hash(config)
+		if _, err := s.Load(ref.ID); err == nil || Hash(config) != before {
+			t.Fatalf("silently filled or rewrote %s", field)
 		}
 	}
-
-	ref, err := s.Create("测试")
-	if err != nil {
+	if err := Write(config, projectFields(DefaultConfig())); err != nil {
 		t.Fatal(err)
+	}
+	if err := Write(script, []M{{"id": "s01", "spoken_text": "不应自动填入"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := Hash(script)
+	if _, err := s.Import(ref.Root); err == nil || Hash(script) != before {
+		t.Fatal("accepted or rewrote an invalid script on re-import")
+	}
+}
+
+func TestRejectUnsupportedProviders(t *testing.T) {
+	s, _, ref := fixture(t)
+	if err := s.SaveKey("UNKNOWN_API_KEY", "x"); err == nil {
+		t.Fatal("accepted unsupported API key")
 	}
 	p, err := s.Load(ref.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"text_provider", "image_provider", "voice_provider", "video_provider"} {
-		for _, bad := range []string{"mimo", "openai"} {
-			cfg := Clone(p.Config)
-			cfg[field] = bad
-			if err := s.SaveConfig(ref.ID, cfg); err == nil {
-				t.Fatalf("SaveConfig accepted %s=%s", field, bad)
-			}
+		cfg := Clone(p.Config)
+		cfg[field] = "unknown"
+		if err := s.SaveModels(cfg); err == nil {
+			t.Fatalf("SaveModels accepted unknown %s", field)
 		}
 	}
-
+	cfg := Clone(p.Config)
+	cfg["image_provider"] = "unknown"
+	if err := Write(filepath.Join(s.Dir, "models.json"), ModelSettings(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Defaults(); err == nil {
+		t.Fatal("accepted invalid defaults")
+	}
+	if _, err := s.Load(ref.ID); err == nil {
+		t.Fatal("loaded project with an unsupported provider")
+	}
 }
 
 func TestModelCacheAndOptions(t *testing.T) {
@@ -495,22 +531,12 @@ func TestModelCacheAndOptions(t *testing.T) {
 		t.Fatalf("cache load mismatch: %+v", loaded)
 	}
 
-	// Filtered options for text: current + online text + recommended fallback, without embedding or video
-	opts := s.ModelOptions(loaded, "aliyun", "text", "custom-qwen", false)
-	joined := strings.Join(opts, ",")
-	if !strings.Contains(joined, "custom-qwen") || !strings.Contains(joined, "qwen3-max-latest") || !strings.Contains(joined, "qwen-plus") {
-		t.Fatalf("missing expected text options: %v", opts)
+	if opts := s.ModelOptions(loaded, "aliyun", "text"); len(opts) != 1 || opts[0] != "qwen3-max-latest" {
+		t.Fatalf("unexpected choices: %v", opts)
 	}
-	if strings.Contains(joined, "text-embedding-v3") || strings.Contains(joined, "wan2.6-i2v") {
-		t.Fatalf("filtered text options leaked embedding/video: %v", opts)
+	if opts := s.ModelOptions(nil, "aliyun", "text"); len(opts) != 0 {
+		t.Fatalf("model prefill: %v", opts)
 	}
-
-	// showAll includes embedding & all fetched models
-	allOpts := s.ModelOptions(loaded, "aliyun", "text", "", true)
-	if !strings.Contains(strings.Join(allOpts, ","), "text-embedding-v3") {
-		t.Fatalf("showAll missing uncategorized model: %v", allOpts)
-	}
-
 	// Cache file never leaks API key
 	b, err := os.ReadFile(filepath.Join(s.Dir, "models-cache.json"))
 	if err != nil || strings.Contains(string(b), "secret-dash-token") {
@@ -518,7 +544,7 @@ func TestModelCacheAndOptions(t *testing.T) {
 	}
 }
 
-func TestAddDraftsCleansTTSArtifactsAndExtractsArray(t *testing.T) {
+func TestDraftCandidatesCleanTTSArtifactsAndExtractArray(t *testing.T) {
 	s, _, ref := fixture(t)
 	p, err := s.Load(ref.ID)
 	if err != nil {
@@ -529,20 +555,20 @@ func TestAddDraftsCleansTTSArtifactsAndExtractsArray(t *testing.T) {
 	raw := "分析完毕[备注]，以下是口播脚本：\n```json\n[\n" +
 		`  {"observed_facts":"四分之一树脂关节男娃","hook_type":"细节观察","title":"树脂手感","hook":"主播：你看这个关节【微笑】，","body":"转动很稳——表面哑光细腻，","cta":"放桌面耐看极了；要近看细节吗？","spoken_text":"主播：你看这个关节【微笑】，转动很稳——表面哑光细腻，放桌面耐看极了；要近看细节吗？","scene":"正面半身固定机位","visual_action":"主播面对镜头自然说话，轻微点头","estimated_seconds":12.6}` +
 		"\n]\n```\n以上。"
-	if err := p.AddDrafts(raw, 1); err != nil {
-		t.Fatalf("AddDrafts failed: %v", err)
+	if err := p.SaveDraftCandidates(raw, 1); err != nil {
+		t.Fatal(err)
 	}
 	reloaded, err := s.Load(ref.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot1 := reloaded.Script[len(reloaded.Script)-1]
+	shot1 := reloaded.Candidates()[0]
 	want := "你看这个关节，转动很稳，表面哑光细腻，放桌面耐看极了，要近看细节吗？"
-	if Str(shot1["t"]) != want || Str(shot1["spoken_text"]) != want {
+	if Str(shot1["t"]) != want || shot1["spoken_text"] != nil {
 		t.Fatalf("cleaned t=%q spoken_text=%q want %q", shot1["t"], shot1["spoken_text"], want)
 	}
-	if Str(shot1["motion"]) != "主播面对镜头自然说话，轻微点头" || Str(shot1["visual_action"]) != "主播面对镜头自然说话，轻微点头" {
-		t.Fatalf("motion/visual_action sync mismatch: %+v", shot1)
+	if Str(shot1["motion"]) != "主播面对镜头自然说话，轻微点头" || shot1["visual_action"] != nil {
+		t.Fatalf("unexpected project motion fields: %+v", shot1)
 	}
 	if Str(shot1["hook_type"]) != "细节观察" || Num(shot1["estimated_seconds"]) != 12.6 {
 		t.Fatalf("structured fields mismatch: %+v", shot1)
@@ -551,35 +577,30 @@ func TestAddDraftsCleansTTSArtifactsAndExtractsArray(t *testing.T) {
 		t.Fatalf("observed_facts lost: %+v", shot1)
 	}
 
-	// 2. Joins hook+body+cta when spoken_text/t omitted and fills estimated_seconds automatically
+	// Do not invent dialogue from partial responses.
 	beatsRaw := `[{"hook_type":"痛点直击","title":"三拍拼接","hook":"出门带妆老担心眼唇卸不干净？","body":"这瓶水感洁颜油上脸一揉就乳化，冲完脸蛋水润润的。","cta":"习惯用卸妆油的姐妹可以试试看。","scene":"室内梳妆台前"}]`
-	if err := reloaded.AddDrafts(beatsRaw, 1); err != nil {
-		t.Fatalf("AddDrafts beats fallback failed: %v", err)
-	}
-	reloaded, _ = s.Load(ref.ID)
-	shot2 := reloaded.Script[len(reloaded.Script)-1]
-	if Str(shot2["t"]) == "" || !strings.Contains(Str(shot2["t"]), "眼唇卸不干净") || Num(shot2["estimated_seconds"]) <= 0 {
-		t.Fatalf("beats concatenation or estimated_seconds fallback failed: %+v", shot2)
+	if err := reloaded.SaveDraftCandidates(beatsRaw, 1); err == nil || reloaded.Candidates()[0]["t"] != want {
+		t.Fatal("missing spoken_text replaced valid candidate")
 	}
 
 	// 3. Recovers truncated JSON array missing trailing ']' (e.g. model stopped before closing bracket)
 	missingBracketRaw := "```json\n[\n  {\"hook_type\":\"痛点直击\",\"title\":\"缺右括号\",\"spoken_text\":\"测试漏括号容错解析是否正常。\",\"scene\":\"室内梳妆台\"}\n\n```"
-	if err := reloaded.AddDrafts(missingBracketRaw, 1); err != nil {
-		t.Fatalf("AddDrafts missing trailing bracket failed: %v", err)
+	if err := reloaded.SaveDraftCandidates(missingBracketRaw, 1); err != nil {
+		t.Fatal(err)
 	}
 	reloaded, _ = s.Load(ref.ID)
-	if got := Str(reloaded.Script[len(reloaded.Script)-1]["t"]); got != "测试漏括号容错解析是否正常。" {
+	if got := Str(reloaded.Candidates()[0]["t"]); got != "测试漏括号容错解析是否正常。" {
 		t.Fatalf("missing-bracket script=%q", got)
 	}
 
 	// 4. Wraps a lone JSON object into a 1-item array
-	loneObjRaw := `{"title":"单对象","t":"单对象也能解析出来。","scene":"正面半身"}`
-	if err := reloaded.AddDrafts(loneObjRaw, 1); err != nil {
-		t.Fatalf("AddDrafts single-object fallback failed: %v", err)
+	loneObjRaw := `{"title":"单对象","spoken_text":"单对象也能解析出来。","scene":"正面半身"}`
+	if err := reloaded.SaveDraftCandidates(loneObjRaw, 1); err != nil {
+		t.Fatal(err)
 	}
 
 	// 5. Rejects script that becomes empty after stripping narrator/stage cues
-	if err := reloaded.AddDrafts(`[{"title":"empty","t":"主播：【微笑】"}]`, 1); err == nil {
+	if err := reloaded.SaveDraftCandidates(`[{"title":"empty","spoken_text":"主播：【微笑】"}]`, 1); err == nil {
 		t.Fatal("expected empty cleaned script to be rejected")
 	}
 }
@@ -600,7 +621,7 @@ func TestReuseScene(t *testing.T) {
 	img1 := filepath.Join(t.TempDir(), "scene1.png")
 	_ = os.WriteFile(img1, []byte("scene-one-bytes"), 0600)
 
-	if err := s.ImportScene(ref.ID, "s01", img1); err != nil {
+	if err := s.ImportSceneSlot(ref.ID, "s01", 0, img1); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Review(ref.ID, "s01", "image", true); err != nil {
@@ -635,27 +656,6 @@ func TestImagePromptStripsCardAndClutter(t *testing.T) {
 	}
 }
 
-func TestExportAudioTrackPolicy(t *testing.T) {
-	p := &Project{Config: M{"output": M{}}}
-	mmVideo := M{"provider": "minimax", "config": M{"model": "MiniMax-H3-Lite"}}
-	s2vVideo := M{"provider": "aliyun", "config": M{"model": "wan2.2-s2v"}}
-
-	if !shouldKeepVideoAudio(p, mmVideo) {
-		t.Fatal("default auto mode should keep video audio for MiniMax")
-	}
-	if shouldKeepVideoAudio(p, s2vVideo) {
-		t.Fatal("default auto mode should use dubbed voice for wan2.2-s2v")
-	}
-	Obj(p.Config["output"])["audio_track"] = "voice"
-	if shouldKeepVideoAudio(p, mmVideo) {
-		t.Fatal("explicit voice mode should replace MiniMax audio")
-	}
-	Obj(p.Config["output"])["audio_track"] = "video"
-	if !shouldKeepVideoAudio(p, s2vVideo) {
-		t.Fatal("explicit video mode should keep s2v audio")
-	}
-}
-
 func TestTextInputPassesExistingHistoryForRotation(t *testing.T) {
 	s, _, ref := fixture(t)
 	p, err := s.Load(ref.ID)
@@ -687,6 +687,37 @@ func TestTextInputPassesExistingHistoryForRotation(t *testing.T) {
 	}
 }
 
+func TestPerformanceFingerprintTracksProductWithUploadedScene(t *testing.T) {
+	dir := t.TempDir()
+	product := filepath.Join(dir, "product.png")
+	shot := DefaultTalkingHeadShot("s01", "商品演绎")
+	shot["image_override"] = filepath.Join(dir, "portrait.png")
+	if err := WriteFile(Str(shot["image_override"]), []byte("portrait")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		vendor, model string
+	}{
+		{"aliyun", "happywan"},
+		{"aliyun", "wan3.0-video"},
+		{"minimax", "MiniMax-H3-Lite"},
+	} {
+		p := &Project{Config: DefaultConfig()}
+		p.Config["video_provider"], p.Config["product_image"] = tc.vendor, product
+		Obj(Obj(p.Config["videos"])[tc.vendor])["model"] = tc.model
+		if err := WriteFile(product, []byte("one")); err != nil {
+			t.Fatal(err)
+		}
+		fp := p.Fingerprint(shot, "video")
+		if err := WriteFile(product, []byte("two")); err != nil {
+			t.Fatal(err)
+		}
+		if fp == p.Fingerprint(shot, "video") {
+			t.Errorf("%s: product change ignored", tc.model)
+		}
+	}
+}
+
 func TestImageFingerprintInvalidatesOnSceneEdit(t *testing.T) {
 	s, _, ref := fixture(t)
 	prod := filepath.Join(t.TempDir(), "prod.png")
@@ -704,12 +735,14 @@ func TestImageFingerprintInvalidatesOnSceneEdit(t *testing.T) {
 	p, _ = s.Load(ref.ID)
 	shot, _ = p.Find(Str(shot["id"]))
 
-	imgFile := filepath.Join(p.Work, "assets", "legacy-scene.png")
-	audFile := filepath.Join(p.Work, "assets", "legacy-voice.wav")
-	vidFile := filepath.Join(p.Work, "assets", "legacy-video.mp4")
-	_ = WriteFile(imgFile, []byte("legacy-img"))
-	_ = WriteFile(audFile, []byte("legacy-aud"))
-	_ = WriteFile(vidFile, []byte("legacy-vid"))
+	imgFile := filepath.Join(p.Work, "assets", "scene.png")
+	audFile := filepath.Join(p.Work, "assets", "voice.wav")
+	vidFile := filepath.Join(p.Work, "assets", "video.mp4")
+	for _, path := range []string{imgFile, audFile, vidFile} {
+		if err := WriteFile(path, []byte(filepath.Base(path))); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	currentFP := p.Fingerprint(shot, "image")
 	p.Put(Str(shot["id"]), "image", M{
@@ -727,12 +760,11 @@ func TestImageFingerprintInvalidatesOnSceneEdit(t *testing.T) {
 		"fingerprint": p.Fingerprint(shot, "audio"),
 		"review":      M{"accepted": true},
 	})
-	oldVidFP := p.videoFingerprintWithImageFP(shot, currentFP)
 	p.Put(Str(shot["id"]), "video", M{
 		"status":      "ready",
 		"path":        vidFile,
 		"sha256":      Hash(vidFile),
-		"fingerprint": oldVidFP,
+		"fingerprint": p.Fingerprint(shot, "video"),
 		"review":      M{"accepted": false},
 	})
 	if err := p.Save(); err != nil {
@@ -743,6 +775,27 @@ func TestImageFingerprintInvalidatesOnSceneEdit(t *testing.T) {
 	rShot, _ := reloaded.Find(Str(shot["id"]))
 	if reloaded.DisplayStatus(rShot, "image") != "ready" || reloaded.DisplayStatus(rShot, "video") != "ready" {
 		t.Fatalf("current fingerprints invalidated: image=%s video=%s", reloaded.DisplayStatus(rShot, "image"), reloaded.DisplayStatus(rShot, "video"))
+	}
+
+	// Global defaults govern new requests. A different model and its preferred
+	// resolution must not revoke a previous review or force a paid rerun.
+	if err := s.Review(ref.ID, Str(shot["id"]), "video", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := reloaded.Config
+	cfg["video_provider"] = "aliyun"
+	Obj(Obj(cfg["videos"])["aliyun"])["model"] = "happywan-prime"
+	Obj(Obj(cfg["images"])["aliyun"])["model"] = "qwen-image-3.0"
+	Obj(Obj(cfg["voices"])["aliyun"])["model"] = "qwen-audio-3.0-tts-flash"
+	if err := s.SaveModels(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reloaded = loadProject(t, s, ref.ID)
+	if reloaded.DisplayStatus(rShot, "audio") != "ready" || reloaded.DisplayStatus(rShot, "image") != "ready" {
+		t.Fatal("model switch discarded prepared media")
+	}
+	if err := s.ExportFile(context.Background(), ref.ID, Str(shot["id"]), filepath.Join(t.TempDir(), "已确认.mp4"), false, nil); err != nil {
+		t.Fatalf("model switch blocked export: %v", err)
 	}
 
 	// Genuine scene edit must still invalidate downstream stages.
@@ -768,7 +821,7 @@ func TestDeleteSceneAndUnresolvedGuard(t *testing.T) {
 	}
 	img := filepath.Join(t.TempDir(), "s02.png")
 	_ = os.WriteFile(img, []byte("keep-file-on-disk"), 0600)
-	if err := s.ImportScene(ref.ID, "s02", img); err != nil {
+	if err := s.ImportSceneSlot(ref.ID, "s02", 0, img); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = s.Load(ref.ID)
@@ -806,7 +859,7 @@ func TestDeleteProjectManagedAndImportedSafety(t *testing.T) {
 	}
 
 	// 1. Managed project: DeleteProject(id, false) unregisters without deleting files
-	m1, err := s.Create("托管保留文件")
+	m1, err := s.CreateProject("托管保留文件", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +879,7 @@ func TestDeleteProjectManagedAndImportedSafety(t *testing.T) {
 	}
 
 	// 2. Managed project: DeleteProject(id, true) removes directory on disk
-	m2, err := s.Create("托管清理文件")
+	m2, err := s.CreateProject("托管清理文件", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -845,11 +898,10 @@ func TestDeleteProjectManagedAndImportedSafety(t *testing.T) {
 	if err := Write(filepath.Join(extDir, "script.json"), []M{{"id": "s01", "t": "外部台词"}}); err != nil {
 		t.Fatal(err)
 	}
-	imported, err := s.Import(extDir)
-	if err != nil || len(imported) != 1 {
-		t.Fatalf("Import failed: %+v %v", imported, err)
+	extRef, err := s.Import(extDir)
+	if err != nil || extRef.ID == "" {
+		t.Fatalf("Import failed: %+v %v", extRef, err)
 	}
-	extRef := imported[0]
 	if s.IsManagedProject(extRef.ID) {
 		t.Fatal("external imported project wrongly marked managed")
 	}
@@ -861,12 +913,12 @@ func TestDeleteProjectManagedAndImportedSafety(t *testing.T) {
 	}
 
 	reimported, err := s.Import(extDir)
-	if err != nil || len(reimported) != 1 {
+	if err != nil || reimported.ID != extRef.ID {
 		t.Fatalf("explicit re-Import failed: %+v %v", reimported, err)
 	}
 
 	// 5. Blocks deleting a project with unresolved cloud task
-	m3, err := s.Create("进行中项目")
+	m3, err := s.CreateProject("进行中项目", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -893,7 +945,7 @@ func TestDraftCandidatesWorkflow(t *testing.T) {
 	}
 	img := filepath.Join(t.TempDir(), "keep.png")
 	_ = os.WriteFile(img, []byte("approved-scene"), 0600)
-	if err := s.ImportScene(ref.ID, Str(shot["id"]), img); err != nil {
+	if err := s.ImportSceneSlot(ref.ID, Str(shot["id"]), 0, img); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Review(ref.ID, Str(shot["id"]), "image", true); err != nil {
@@ -1010,37 +1062,11 @@ func TestTextFailureNeverDeadlocksOrBlocksConfig(t *testing.T) {
 		t.Fatalf("expected 2 candidates even when count=3, got %d", len(p.Candidates()))
 	}
 
-	// 3. A text task left uncertain blocks config changes until it is cleared, then retry works.
-	p.State["text"] = M{"status": "uncertain", "message": "网络中断"}
-	if err := p.Save(); err != nil {
-		t.Fatal(err)
-	}
-	p, _ = s.Load(ref.ID)
-	if !p.Unresolved() {
-		t.Fatal("uncertain text task should stay unresolved")
-	}
-	p.Config["hook_type"] = "细节观察"
-	if err := s.SaveConfig(ref.ID, p.Config); err == nil {
-		t.Fatal("SaveConfig should refuse while a text task is uncertain")
-	}
-	if _, err := s.Remaining(Job{Project: ref.ID, Stage: "text", IDs: []string{"project"}}); err == nil {
-		t.Fatal("Remaining should refuse while a text task is uncertain")
-	}
-	p.State["text"] = M{"status": "failed"}
-	if err := p.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Start(ref.ID, "text", []string{"project"}, 2, false, false); err != nil {
-		t.Fatalf("Start after clearing uncertain text failed: %v", err)
-	}
-	waitJob(t, e)
-	lastStatus(t, s, "completed")
-	p, _ = s.Load(ref.ID)
 	if Str(p.StageRecord("project", "text")["status"]) != "ready" {
 		t.Fatalf("expected text status ready after retry, got %v", p.StageRecord("project", "text"))
 	}
 
-	// 4. Malformed JSON marks text failed with error message and keeps raw draft file.
+	// 3. Malformed JSON marks text failed with error message and keeps raw draft file.
 	reply = "not valid json"
 	if err := e.Start(ref.ID, "text", []string{"project"}, 1, false, false); err != nil {
 		t.Fatal(err)
@@ -1053,12 +1079,12 @@ func TestTextFailureNeverDeadlocksOrBlocksConfig(t *testing.T) {
 		t.Fatalf("malformed text draft did not record failed status/message/path cleanly: %+v", rec)
 	}
 
-	// 5. SaveDraftCandidates trims 4 items to requested count=3.
+	// 4. SaveDraftCandidates trims 4 items to requested count=3.
 	fourRaw := `[
-		{"title":"1","t":"第一条候选口播文案。"},
-		{"title":"2","t":"第二条候选口播文案。"},
-		{"title":"3","t":"第三条候选口播文案。"},
-		{"title":"4","t":"第四条候选口播文案。"}
+		{"title":"1","spoken_text":"第一条候选口播文案。"},
+		{"title":"2","spoken_text":"第二条候选口播文案。"},
+		{"title":"3","spoken_text":"第三条候选口播文案。"},
+		{"title":"4","spoken_text":"第四条候选口播文案。"}
 	]`
 	if err := p.SaveDraftCandidates(fourRaw, 3); err != nil {
 		t.Fatal(err)
@@ -1071,9 +1097,14 @@ func TestTextFailureNeverDeadlocksOrBlocksConfig(t *testing.T) {
 
 func TestStoryboardRemovalKeepsPicturesWithTheirShots(t *testing.T) {
 	s, _, _ := fixture(t)
-	ref, err := s.CreateWithMode("分镜位置", providers.ModeVoiceoverBroll)
+	ref, err := s.CreateProject("分镜位置", providers.ModeVoiceoverBroll)
 	if err != nil {
 		t.Fatal(err)
+	}
+	incomplete := DefaultBrollShot("s01", "未完成")
+	delete(incomplete, "storyboard")
+	if err := s.SaveScene(ref.ID, incomplete); !errors.Is(err, errInvalidStoryboard) {
+		t.Fatalf("missing storyboard: %v", err)
 	}
 	picture := filepath.Join(t.TempDir(), "detail.jpg")
 	if err = os.WriteFile(picture, []byte("detail"), 0600); err != nil {
@@ -1109,7 +1140,7 @@ func TestStoryboardRemovalKeepsPicturesWithTheirShots(t *testing.T) {
 	}
 	shot := p.Script[0]
 	slots := p.ShotStoryboard(shot)
-	if len(slots) != 3 || Str(shot["image_override"]) == "" || slots[0]["image_override"] != shot["image_override"] || len(p.Record("s01", "image_4")) > 0 {
+	if len(slots) != 3 || Str(slots[0]["image_override"]) == "" || len(p.Record("s01", "image_4")) > 0 {
 		t.Fatal("shifted storyboard has stale media references")
 	}
 	if _, err = p.Require(shot, "image", true); err != nil {
@@ -1120,6 +1151,35 @@ func TestStoryboardRemovalKeepsPicturesWithTheirShots(t *testing.T) {
 	}
 	if _, err = p.Require(shot, "image_3", true); err == nil {
 		t.Fatal("moved generated picture was automatically approved")
+	}
+}
+
+func TestShortReferenceFitsStoryboardWithoutChangingAudio(t *testing.T) {
+	s, _, _ := fixture(t)
+	ref, err := s.CreateProject("短参考音频", providers.ModeVoiceoverBroll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := loadProject(t, s, ref.ID)
+	shot := p.Script[0]
+	shot["use_reference"] = true
+	p.Put(Str(shot["id"]), "audio", M{"seconds": 5})
+	for _, count := range []int{4, 3} {
+		shot["storyboard"] = p.ShotStoryboard(shot)[:count]
+		timing := p.VideoTiming(shot)
+		cuts, err := providers.StoryboardTiming(timing, p.ShotStoryboard(shot))
+		if err != nil || len(cuts) != count+1 || cuts[count] != 2*count || timing.Seconds != 5 || providers.VideoDuration(timing) != cuts[count] {
+			t.Fatalf("invalid timing for %d shots: %v, %v", count, cuts, err)
+		}
+	}
+	shot["target_seconds"] = 5
+	if _, err := providers.StoryboardTiming(p.VideoTiming(shot), p.ShotStoryboard(shot)); err == nil {
+		t.Fatal("explicit short duration silently changed")
+	}
+	delete(shot, "target_seconds")
+	shot["single_product"] = true
+	if got := providers.VideoDuration(p.VideoTiming(shot)); got != 5 {
+		t.Fatalf("single image unexpectedly required %d seconds", got)
 	}
 }
 
@@ -1134,22 +1194,14 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 		}
 	}
 
-	// Even if user defaults had aliyun wan2.2-s2v, new voiceover_broll projects switch off wan2.2-s2v safely.
-	defs, _ := s.Defaults()
-	defs["video_provider"] = "aliyun"
-	Obj(Obj(defs["videos"])["aliyun"])["model"] = "wan2.2-s2v"
-	_ = s.SaveDefaults(defs)
-
-	ref, e := s.CreateWithMode("耳环旁白带货", providers.ModeVoiceoverBroll)
+	configureTestModels(t, s)
+	ref, e := s.CreateProject("耳环旁白带货", providers.ModeVoiceoverBroll)
 	if e != nil {
 		t.Fatal(e)
 	}
 	p, _ := s.Load(ref.ID)
-	if !p.IsVoiceoverBroll() || p.VoiceoverAudioMode() != providers.VoiceoverAudioMix {
-		t.Fatalf("unexpected project mode or audio mode: mode=%q audio=%q", p.Mode(), p.VoiceoverAudioMode())
-	}
-	if providers.IsAliyunS2V(Str(p.Config["video_provider"]), Str(p.VideoConfig()["model"])) {
-		t.Fatalf("expected wan2.2-s2v to be replaced in voiceover_broll project, got %v", p.VideoConfig())
+	if !p.IsVoiceoverBroll() || UsesReference(p.Script[0]) {
+		t.Fatal("expected native narration")
 	}
 	if len(p.ShotStoryboard(p.Script[0])) != MaxStoryboardShots {
 		t.Fatalf("expected default 4-slot storyboard, got %d", len(p.ShotStoryboard(p.Script[0])))
@@ -1182,8 +1234,10 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ = s.Load(ref.ID)
-	Obj(Obj(p.Config["voices"])["aliyun"])["voice_id"] = "test-voice"
-	if err := s.SaveConfig(ref.ID, p.Config); err != nil {
+	shot := p.Script[0]
+	shot["t"], shot["use_reference"], shot["voice_id"], shot["voice_provider"] = "这款耳环是珍珠色。", true, "test-voice", "aliyun"
+	shot["voice_model"] = p.VoiceConfig()["model"]
+	if err := s.SaveScene(ref.ID, shot); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UseProductAsScene(ref.ID, "s01", 0); err != nil {
@@ -1195,12 +1249,12 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 	}
 
 	// ParseDraftsForMode rejects <3 shots and normalizes valid 3-4 shot drafts.
-	if _, err := ParseDraftsForMode(`[{"title":"太少","t":"文案","storyboard":[{"time":"0-5s","scene":"s1"},{"time":"5-15s","scene":"s2"}]}]`, 1, providers.ModeVoiceoverBroll); err == nil {
+	if _, err := ParseDraftsForMode(`[{"title":"太少","spoken_text":"文案","storyboard":[{"time":"0-5s","scene":"s1"},{"time":"5-15s","scene":"s2"}]}]`, 1, providers.ModeVoiceoverBroll); err == nil {
 		t.Fatal("expected <3 storyboard shots draft to be rejected")
 	}
 	validDraft, err := ParseDraftsForMode(`[{
 		"title":"三镜精选",
-		"t":"这款陶瓷摆件放桌上真的很耐看，线条细节都很干净细腻。",
+		"spoken_text":"这款陶瓷摆件放桌上真的很耐看，线条细节都很干净细腻。",
 		"sound_design":"轻柔木桌环境音配极轻弦乐",
 		"storyboard":[
 			{"time":"0-5s","shot_type":"特写","scene":"桌面特写","visual":"推近","sfx":"轻响"},
@@ -1223,7 +1277,7 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 	eng.Download = func(ctx context.Context, remote, path string) error { return WriteFile(path, []byte(remote)) }
 
 	var seenImagesSubmitted int
-	var videoInputImages []string
+	var videos []providers.Input
 	eng.Factory = func(_ string, _ M, _ string) providers.Adapter {
 		return fakeAdapter{
 			submit: func(in providers.Input) (providers.Result, error) {
@@ -1235,7 +1289,7 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 					return providers.Result{Status: "succeeded", Data: []byte("wav"), Extension: ".wav"}, nil
 				}
 				if in.Stage == "video" {
-					videoInputImages = append([]string{}, in.Images...)
+					videos = append(videos, in)
 					return providers.Result{Status: "succeeded", URL: "https://cdn.example/broll.mp4", Extension: ".mp4"}, nil
 				}
 				return providers.Result{}, errors.New("unexpected stage " + in.Stage)
@@ -1296,18 +1350,24 @@ func TestVoiceoverBrollEndToEndWorkflow(t *testing.T) {
 	}
 	waitJob(t, eng)
 	lastStatus(t, s, "completed")
-	if len(videoInputImages) != 4 {
-		t.Fatalf("expected 4 images packed into video submission, got %d (%v)", len(videoInputImages), videoInputImages)
+	if len(videos) != 1 || len(videos[0].Images) != 4 || videos[0].Audio == "" || videos[0].NativeSpeech || videos[0].Seconds != 12 {
+		t.Fatal("missing reference or storyboard")
 	}
-
-	// Export audio mode defaults to Mix for ambient_bgm_mix and KeepVideo for native_voiceover.
-	p, _ = s.Load(ref.ID)
-	if got := resolveExportAudioMode(p, p.Record("s01", "video")); got != media.AudioModeMix {
-		t.Fatalf("expected AudioModeMix for ambient_bgm_mix, got %q", got)
+	shot = loadProject(t, s, ref.ID).Script[0]
+	shot["use_reference"] = false
+	if err := s.SaveScene(ref.ID, shot); err != nil {
+		t.Fatal(err)
 	}
-	p.Config["voiceover_audio_mode"] = providers.VoiceoverAudioNative
-	if got := resolveExportAudioMode(p, M{"snapshot": M{"AudioMode": providers.VoiceoverAudioNative}}); got != media.AudioModeKeepVideo {
-		t.Fatalf("expected AudioModeKeepVideo for native_voiceover, got %q", got)
+	if err := s.DeleteKey("DASHSCOPE_API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Start(ref.ID, "video", []string{"s01"}, 0, false, false); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, eng)
+	lastStatus(t, s, "completed")
+	if len(videos) != 2 || !videos[1].NativeSpeech || videos[1].Audio != "" || videos[1].Seconds != 8 || videos[1].Shot["t"] != shot["t"] {
+		t.Fatalf("native narration reused reference: %+v", videos)
 	}
 }
 
@@ -1317,10 +1377,10 @@ func TestRequireAndKeyTellTheUserWhatToDo(t *testing.T) {
 		t.Fatal(e)
 	}
 	_, err := s.Key("DASHSCOPE_API_KEY")
-	if err == nil || !strings.Contains(err.Error(), "阿里百炼") || strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
+	if err == nil || !strings.Contains(err.Error(), "千问") || strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
 		t.Fatalf("key error should name the vendor: %v", err)
 	}
-	ref, err := s.Create("说明测试")
+	ref, err := s.CreateProject("说明测试", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1330,7 +1390,7 @@ func TestRequireAndKeyTellTheUserWhatToDo(t *testing.T) {
 	}
 	shot := p.Script[0]
 	_, err = p.Require(shot, "audio", true)
-	if err == nil || !strings.Contains(err.Error(), "配音还没准备好") || strings.Contains(err.Error(), "audio") {
+	if err == nil || !strings.Contains(err.Error(), "参考音频还没准备好") || strings.Contains(err.Error(), "audio") {
 		t.Fatalf("require error should explain the missing step: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "voice.wav")
@@ -1341,10 +1401,103 @@ func TestRequireAndKeyTellTheUserWhatToDo(t *testing.T) {
 		"status": "ready", "path": path, "sha256": Hash(path), "fingerprint": p.Fingerprint(shot, "audio"),
 	})
 	_, err = p.Require(shot, "audio", true)
-	if err == nil || !strings.Contains(err.Error(), "请先在右侧预览配音") {
+	if err == nil || !strings.Contains(err.Error(), "请先在右侧预览参考音频") {
 		t.Fatalf("unreviewed audio should say to preview it: %v", err)
 	}
 	if _, err = p.Require(shot, "audio", false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func loadProject(t *testing.T, s *Store, id string) *Project {
+	t.Helper()
+	p, err := s.Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRecoverEnrollmentUsesSubmittedVoiceModel(t *testing.T) {
+	s, e, ref := fixture(t)
+	path := filepath.Join(t.TempDir(), "voice.wav")
+	if err := WriteFile(path, []byte("sample")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ImportAsset(ref.ID, "voice_reference", path); err != nil {
+		t.Fatal(err)
+	}
+	original := loadProject(t, s, ref.ID)
+	polls := 0
+	e.Factory = func(provider string, cfg M, key string) providers.Adapter {
+		if provider != "aliyun" || cfg["model"] != original.VoiceConfig()["model"] {
+			t.Error("used wrong account for clone")
+		}
+		return fakeAdapter{submit: func(in providers.Input) (providers.Result, error) {
+			return providers.Result{Status: "pending", TaskID: "voice-task"}, nil
+		}, poll: func(stage, task string) (providers.Result, error) {
+			polls++
+			if polls == 1 {
+				return providers.Result{}, errors.New("connection lost")
+			}
+			return providers.Result{Status: "succeeded", VoiceID: "project-voice"}, nil
+		}}
+	}
+	if err := e.Start(ref.ID, "enroll", nil, 0, false, false); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, e)
+	lastStatus(t, s, "interrupted")
+	switched := Clone(original.Config)
+	switched["voice_provider"] = "minimax"
+	Obj(Obj(switched["voices"])["minimax"])["model"] = "speech-2.8-hd"
+	if err := s.SaveModels(switched); err != nil {
+		t.Fatal(err)
+	}
+	e.Recover()
+	waitJob(t, e)
+	p := loadProject(t, s, ref.ID)
+	if polls != 2 || p.Unresolved() || p.VoiceID(p.Script[0]) != "" {
+		t.Fatal("recovered voice leaked to another provider")
+	}
+	if err := s.SaveModels(original.Config); err != nil {
+		t.Fatal(err)
+	}
+	p = loadProject(t, s, ref.ID)
+	if p.VoiceID(p.Script[0]) != "project-voice" {
+		t.Fatal("original provider lost the recovered clone")
+	}
+}
+
+func TestPortraitAndBuiltInEndpointsForExistingProject(t *testing.T) {
+	s, _, ref := fixture(t)
+	file := filepath.Join(ref.Root, "project.json")
+	var saved M
+	if err := Read(file, &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved["ratio"] = "16:9"
+	if err := Write(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	p := loadProject(t, s, ref.ID)
+	if p.TextConfig()["base_url"] != providers.QwenChatAPI || p.ImageConfig()["base_url"] != providers.QwenAPI || p.VoiceConfig()["base_url"] != providers.QwenAPI || p.VideoConfig()["base_url"] != providers.MiniMaxAPI {
+		t.Fatal("wrong service endpoints")
+	}
+	for _, stage := range []string{"text", "image"} {
+		in, err := p.Input("s01", stage, 1)
+		if err != nil || in.Config["ratio"] != "9:16" {
+			t.Fatalf("%s: %v %v", stage, in.Config, err)
+		}
+	}
+	if p.VideoConfig()["ratio"] != "9:16" {
+		t.Fatal("landscape video config")
+	}
+	p.Config["ratio"] = "16:9"
+	if err := s.SaveConfig(ref.ID, p.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := Read(file, &saved); err != nil || saved["ratio"] != "9:16" {
+		t.Fatalf("persisted ratio %v %v", saved["ratio"], err)
 	}
 }

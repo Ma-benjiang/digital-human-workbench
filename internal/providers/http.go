@@ -3,6 +3,8 @@ package providers
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,12 @@ import (
 )
 
 var urlQueryRe = regexp.MustCompile(`\?[^\s"']*`)
+
+func requestID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 func describeNetError(err error) string {
 	if err == nil {
@@ -65,6 +73,9 @@ func (c *Client) headers() map[string]string {
 	return map[string]string{"Authorization": "Bearer " + c.Key, "Content-Type": "application/json"}
 }
 func (c *Client) request(ctx context.Context, method, path string, body io.Reader, headers map[string]string) ([]byte, error) {
+	if NormalizeVendor(c.Provider) == "" {
+		return nil, unsupportedVendor()
+	}
 	u := path
 	if !strings.HasPrefix(u, "http") {
 		u = c.Base + path
@@ -87,6 +98,12 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		message := map[int]string{401: "密钥无效或没有权限", 403: "账号无访问权限", 402: "余额不足", 429: "请求限流，请稍后再试"}[res.StatusCode]
+		if message == "" && res.StatusCode == http.StatusBadRequest {
+			var data M
+			if json.Unmarshal(b, &data) == nil {
+				message = requestRejection(data)
+			}
+		}
 		if message == "" {
 			message = "请检查供应商控制台中的请求日志"
 		}
@@ -123,13 +140,44 @@ func (c *Client) json(ctx context.Context, method, path string, body any, header
 	if er := obj(data["error"]); len(er) > 0 {
 		return nil, invalid("供应商拒绝请求：" + str(er["message"]))
 	}
-	if code := str(data["code"]); code != "" && code != "0" && code != "20000000" {
+	if code := str(data["code"]); code != "" && code != "0" {
 		return nil, invalid("供应商拒绝请求：" + str(data["message"]))
 	}
-	if r := obj(data["base_resp"]); str(r["status_code"]) != "" && number(r["status_code"]) != 0 {
-		return nil, invalid("供应商拒绝请求：" + str(r["status_msg"]))
+	if err := miniMaxError(data); err != nil {
+		return nil, err
 	}
 	return data, nil
+}
+
+// Map known rejections without copying submitted data from an HTTP error body.
+func requestRejection(data M) string {
+	base := obj(data["base_resp"])
+	switch str(base["status_code"]) {
+	case "1008":
+		return "MiniMax 余额不足，请检查账户余额"
+	case "1004":
+		return "MiniMax 鉴权失败，请在账号设置检查 API Key"
+	}
+	code := str(data["code"])
+	if code == "" {
+		code = str(obj(data["error"])["code"])
+	}
+	switch code {
+	case "InvalidApiKey", "invalid_api_key":
+		return "请在账号设置检查 API Key"
+	case "ModelNotFound", "model_not_found":
+		return "模型不存在或账号无访问权限，请在账号设置检查型号"
+	case "InvalidParameter", "invalid_parameter":
+		return "请求参数无效，请核对模型和素材要求"
+	}
+	return ""
+}
+
+func miniMaxError(data M) error {
+	if r := obj(data["base_resp"]); str(r["status_code"]) != "" && number(r["status_code"]) != 0 {
+		return invalid("供应商拒绝请求：" + str(r["status_msg"]))
+	}
+	return nil
 }
 func (c *Client) upload(ctx context.Context, path, route string, fields map[string]string, headers map[string]string) (M, error) {
 	var buf bytes.Buffer
@@ -171,7 +219,7 @@ func (c *Client) upload(ctx context.Context, path, route string, fields map[stri
 	if e = d.Decode(&data); e != nil {
 		return nil, &Error{Message: "上传响应不完整"}
 	}
-	return data, nil
+	return data, miniMaxError(data)
 }
 
 // Download intentionally uses a separate client and never sends provider credentials.

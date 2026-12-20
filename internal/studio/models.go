@@ -17,34 +17,6 @@ type VendorModels struct {
 	Error     string                `json:"error,omitempty"`
 }
 
-var recommendedModels = map[string]map[string][]string{
-	"text": {
-		"aliyun":     {"qwen3.5-plus", "qwen-vl-max", "qwen-vl-plus", "qwen-plus", "qwen-max", "qwen-turbo"},
-		"minimax":    {"MiniMax-M2.7", "MiniMax-Text-01"},
-		"volcengine": {"doubao-seed-1-6-250615", "doubao-1-5-pro-32k-250115"},
-	},
-	"image": {
-		"aliyun":     {"qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro"},
-		"minimax":    {"image-01"},
-		"volcengine": {"doubao-seedream-5-0-260128", "doubao-seedream-4-5-251128"},
-	},
-	"voice": {
-		"aliyun":     {"qwen-audio-3.1-tts-plus", "cosyvoice-v2"},
-		"minimax":    {"speech-2.8-hd", "speech-2.8-turbo", "speech-02-hd"},
-		"volcengine": {"seed-icl-2.0", "seed-icl-1.0"},
-	},
-	"video": {
-		"minimax":    {"MiniMax-H3-Lite", "MiniMax-H3-Highspeed", "MiniMax-H3", "MiniMax-H3-Max"},
-		"aliyun":     {"wan2.2-s2v", "wan3.0-video", "wan3.0-video-prime"},
-		"volcengine": {"doubao-seedance-2-0-260128"},
-	},
-}
-
-func RecommendedModels(stage, vendor string) []string {
-	v := providers.NormalizeVendor(vendor)
-	return append([]string{}, recommendedModels[stage][v]...)
-}
-
 func (s *Store) LoadModelCache() map[string]VendorModels {
 	s.modelMu.Lock()
 	defer s.modelMu.Unlock()
@@ -73,7 +45,7 @@ func (s *Store) saveModelCacheLocked(cache map[string]VendorModels) error {
 func (s *Store) RefreshModels(ctx context.Context, vendor, baseURL string) (VendorModels, error) {
 	v := providers.NormalizeVendor(vendor)
 	if v == "" {
-		return VendorModels{}, errors.New("仅支持阿里百炼、MiniMax、字节火山引擎")
+		return VendorModels{}, errUnsupportedVendor
 	}
 	key, err := s.Key(providers.KeyName(v))
 	if err != nil {
@@ -106,29 +78,22 @@ func (s *Store) RefreshModels(ctx context.Context, vendor, baseURL string) (Vend
 	return vm, nil
 }
 
-func (s *Store) ModelOptions(cache map[string]VendorModels, vendor, stage, current string, showAll bool) []string {
+func (s *Store) ModelOptions(cache map[string]VendorModels, vendor, stage string) []string {
 	v := providers.NormalizeVendor(vendor)
+	if v == "" {
+		return nil
+	}
+	if stage != "text" {
+		return providers.MediaModels(v, stage)
+	}
+	var out []string
 	seen := map[string]bool{}
-	out := []string{}
-	add := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] {
-			return
+	for _, m := range cache[v].Models {
+		id := strings.TrimSpace(m.ID)
+		if !seen[id] && m.Category == stage && providers.Describe(v, stage, id).Ready {
+			out = append(out, id)
+			seen[id] = true
 		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	add(current)
-
-	if vm, ok := cache[v]; ok {
-		for _, m := range vm.Models {
-			if showAll || m.Category == stage {
-				add(m.ID)
-			}
-		}
-	}
-	for _, rec := range RecommendedModels(stage, v) {
-		add(rec)
 	}
 	return out
 }

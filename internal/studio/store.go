@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +67,14 @@ func BaseProviderStage(stage string) string {
 	return stage
 }
 
+// ModelStage maps generation and recovery steps to their account setting.
+func ModelStage(stage string) string {
+	if stage == "audio" || stage == "enroll" {
+		return "voice"
+	}
+	return BaseProviderStage(stage)
+}
+
 type M = map[string]any
 
 func Obj(v any) M {
@@ -104,12 +111,14 @@ func StageTitle(stage string) string {
 		return "第 4 张分镜图"
 	case "storyboard_images":
 		return "分镜图"
-	case "audio":
+	case "voice":
 		return "配音"
+	case "audio":
+		return "参考音频"
 	case "video":
 		return "视频"
-	case "raw_export":
-		return "模型原片"
+	case "previous_video":
+		return "上一版视频"
 	case "export":
 		return "成片"
 	default:
@@ -172,39 +181,22 @@ func Hash(file string) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
-func stable(v any) string {
-	switch x := v.(type) {
-	case M:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		a := []string{}
-		for _, k := range keys {
-			a = append(a, stable(k)+": "+stable(x[k]))
-		}
-		return "{" + strings.Join(a, ", ") + "}"
-	case []any:
-		a := []string{}
-		for _, v := range x {
-			a = append(a, stable(v))
-		}
-		return "[" + strings.Join(a, ", ") + "]"
-	default:
-		var b bytes.Buffer
-		e := json.NewEncoder(&b)
-		e.SetEscapeHTML(false)
-		_ = e.Encode(v)
-		return strings.TrimSuffix(b.String(), "\n")
+func Digest(v any) string {
+	// encoding/json sorts string keys, including maps inside typed slices.
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
 	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
-func Digest(v any) string  { h := sha256.Sum256([]byte(stable(v))); return hex.EncodeToString(h[:]) }
 func Clone(v any) M        { b, _ := json.Marshal(v); var m M; _ = json.Unmarshal(b, &m); return m }
 func Exists(p string) bool { i, e := os.Stat(p); return e == nil && !i.IsDir() }
 
-var KeyNames = []string{"DASHSCOPE_API_KEY", "MINIMAX_API_KEY", "VOLCENGINE_API_KEY"}
-var KeyLabels = []string{"阿里百炼", "MiniMax", "字节火山引擎"}
+var KeyNames = []string{"DASHSCOPE_API_KEY", "MINIMAX_API_KEY"}
+var KeyLabels = []string{"千问", "MiniMax"}
+
+var errUnsupportedVendor = errors.New("仅支持千问、MiniMax")
 
 type Vault interface {
 	Get(string) (string, error)
@@ -286,6 +278,9 @@ func New(dir string, v Vault) (*Store, error) {
 	return s, nil
 }
 func (s *Store) Key(k string) (string, error) {
+	if !contains(KeyNames, k) {
+		return "", errUnsupportedVendor
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.keys[k]; v != "" {
@@ -298,7 +293,7 @@ func (s *Store) SaveKey(k, v string) error {
 	s.action.Lock()
 	defer s.action.Unlock()
 	if !contains(KeyNames, k) {
-		return errors.New("仅支持阿里百炼、MiniMax、字节火山引擎")
+		return errUnsupportedVendor
 	}
 	if s.Busy() {
 		return errors.New("请等待当前任务结束后更换密钥")
@@ -306,6 +301,9 @@ func (s *Store) SaveKey(k, v string) error {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return nil
+	}
+	if k == providers.KeyName("aliyun") && strings.HasPrefix(v, "sk-sp-") {
+		return errors.New("这是 Token Plan 专用密钥，请使用千问按量付费 API Key")
 	}
 	if e := s.Vault.Set(k, v); e != nil {
 		return fmt.Errorf("系统密钥库保存失败，未写入明文文件：%w", e)
@@ -318,6 +316,9 @@ func (s *Store) SaveKey(k, v string) error {
 func (s *Store) DeleteKey(k string) error {
 	s.action.Lock()
 	defer s.action.Unlock()
+	if !contains(KeyNames, k) {
+		return errUnsupportedVendor
+	}
 	if s.Busy() {
 		return errors.New("请等待任务结束")
 	}
@@ -350,104 +351,64 @@ func (s *Store) References() []ProjectRef {
 	return append([]ProjectRef{}, s.Refs...)
 }
 func (s *Store) JobList() []Job { s.mu.Lock(); defer s.mu.Unlock(); return append([]Job{}, s.Jobs...) }
-func (s *Store) Import(root string) ([]ProjectRef, error) {
+func (s *Store) Import(root string) (ProjectRef, error) {
 	s.action.Lock()
 	defer s.action.Unlock()
 	return s.importProject(root)
 }
-func (s *Store) importProject(root string) ([]ProjectRef, error) {
+func (s *Store) importProject(root string) (ProjectRef, error) {
 	if s.Busy() {
-		return nil, errors.New("请等待任务结束")
+		return ProjectRef{}, errors.New("请等待任务结束")
 	}
-	roots := []string{root}
-	children, _ := filepath.Glob(filepath.Join(root, "production", "*", "project.json"))
-	for _, f := range children {
-		roots = append(roots, filepath.Dir(f))
+	dir, err := filepath.Abs(root)
+	if err != nil {
+		return ProjectRef{}, err
 	}
-	added := []ProjectRef{}
-	for _, dir := range roots {
-		dir, _ = filepath.Abs(dir)
-		if !Exists(filepath.Join(dir, "project.json")) || !Exists(filepath.Join(dir, "script.json")) {
-			continue
-		}
-		id := Digest(dir)[:16]
-		known := false
-		for _, r := range s.References() {
-			if r.ID == id {
-				known = true
-				added = append(added, r)
-			}
-		}
-		if known {
-			continue
-		}
-		name := filepath.Base(dir)
-		var cfg M
-		if e := Read(filepath.Join(dir, "project.json"), &cfg); e != nil {
-			return added, e
-		}
-		if Str(cfg["name"]) != "" {
-			name = Str(cfg["name"])
-		}
-		r := ProjectRef{id, dir, name}
-		s.mu.Lock()
-		s.Refs = append(s.Refs, r)
-		s.mu.Unlock()
-		added = append(added, r)
+	if !Exists(filepath.Join(dir, "project.json")) || !Exists(filepath.Join(dir, "script.json")) {
+		return ProjectRef{}, errors.New("目录里没有 project.json 和 script.json")
 	}
-	if len(added) == 0 {
-		return nil, errors.New("目录里没有 project.json 和 script.json")
+	ref := ProjectRef{ID: Digest(dir)[:16], Root: dir}
+	p, err := s.loadProject(ref)
+	if err != nil {
+		return ProjectRef{}, err
 	}
-	if err := Write(filepath.Join(s.Dir, "registry.json"), s.References()); err != nil {
-		return added, err
+	refs := s.References()
+	for _, r := range refs {
+		if r.ID == ref.ID {
+			return r, nil
+		}
 	}
-	return added, nil
+	ref.Name = Str(p.Config["name"])
+	refs = append(refs, ref)
+	if err := Write(filepath.Join(s.Dir, "registry.json"), refs); err != nil {
+		return ProjectRef{}, err
+	}
+	s.mu.Lock()
+	s.Refs = refs
+	s.mu.Unlock()
+	return ref, nil
 }
+
+const portraitRatio = "9:16"
+
 func DefaultConfig() M {
-	return M{
-		"name":            "新口播工程",
-		"avatar":          "",
-		"voice_reference": "",
-		"product_image":   nil,
-		"ratio":           "9:16",
-		"resolution":      "768P",
-		"text_provider":   "aliyun",
-		"image_provider":  "aliyun",
-		"voice_provider":  "aliyun",
-		"video_provider":  "minimax",
-		"texts": M{
-			"aliyun":     M{"model": "qwen-plus", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"},
-			"minimax":    M{"model": "MiniMax-M2.7", "base_url": "https://api.minimax.cn"},
-			"volcengine": M{"model": "doubao-seed-1-6-250615", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
-		},
-		"images": M{
-			"aliyun":     M{"model": "qwen-image-3.0-pro", "size": "720*1280", "base_url": "https://dashscope.aliyuncs.com/api/v1"},
-			"minimax":    M{"model": "image-01", "aspect_ratio": "9:16", "base_url": "https://api.minimax.cn"},
-			"volcengine": M{"model": "doubao-seedream-5-0-260128", "size": "1440x2560", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
-		},
-		"voices": M{
-			"aliyun":     M{"model": "qwen-audio-3.1-tts-plus", "base_url": "https://dashscope.aliyuncs.com/api/v1", "voice_id": ""},
-			"minimax":    M{"model": "speech-2.8-hd", "base_url": "https://api.minimax.cn", "voice_id": ""},
-			"volcengine": M{"model": "seed-icl-2.0", "base_url": "https://openspeech.bytedance.com", "voice_id": "", "speaker_id": "", "custom_speaker_id": ""},
-		},
-		"videos": M{
-			"minimax":    M{"model": "MiniMax-H3-Lite", "base_url": "https://api.minimax.cn"},
-			"aliyun":     M{"model": "wan3.0-video", "base_url": "https://dashscope.aliyuncs.com/api/v1"},
-			"volcengine": M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
-		},
-		"output": M{"template": "plain-916", "duration": 15, "disclosure": true},
+	c := M{
+		"name": "新口播工程", "mode": providers.ModeTalkingHead,
+		"avatar": "", "voice_reference": "", "product_image": nil,
+		"ratio": portraitRatio, "resolution": "768P",
 	}
-}
-func (s *Store) Create(name string) (ProjectRef, error) {
-	return s.CreateWithMode(name, providers.ModeTalkingHead)
-}
-func (s *Store) CreateWithMode(name, mode string) (ProjectRef, error) {
-	s.action.Lock()
-	defer s.action.Unlock()
-	return s.createWithMode(name, mode)
-}
-func (s *Store) create(name string) (ProjectRef, error) {
-	return s.createWithMode(name, providers.ModeTalkingHead)
+	for _, stage := range modelStages {
+		base := providers.QwenAPI
+		if stage == "text" {
+			base = providers.QwenChatAPI
+		}
+		c[stage+"_provider"] = ""
+		c[stage+"s"] = M{
+			"aliyun":  M{"model": "", "base_url": base},
+			"minimax": M{"model": "", "base_url": providers.MiniMaxAPI},
+		}
+	}
+	return c
 }
 func DefaultBrollStoryboard() []M {
 	return []M{
@@ -471,7 +432,7 @@ func DefaultBrollStoryboard() []M {
 		{
 			"time":       "8-12s",
 			"shot_type":  "细节特写 / 缓慢平推",
-			"transition": "移焦柔光过渡",
+			"transition": providers.DefaultTransition,
 			"scene":      "暖调柔光下的商品结构与核心细节局部展示画面，干净实拍构图",
 			"visual":     "缓慢横移突出做工细节、质地或使用瞬间质感",
 			"sfx":        "真实轻微的操作接触物理声效",
@@ -480,7 +441,7 @@ func DefaultBrollStoryboard() []M {
 		{
 			"time":       "12-15s",
 			"shot_type":  "收尾中景 / 缓拉定格",
-			"transition": "推拉无缝变焦",
+			"transition": providers.DefaultTransition,
 			"scene":      "柔和氛围灯光下的高级商业定格桌面构图，商品清晰居中留白充足",
 			"visual":     "镜头缓缓拉远定格商品整体，光影柔和收敛",
 			"sfx":        "环境声柔缓收束与极轻氛围尾音",
@@ -497,7 +458,7 @@ func DraftScript(broll bool) string {
 
 func DefaultTalkingHeadShot(id, title string) M {
 	return M{"id": id, "title": title, "t": DraftScript(false),
-		"scene": "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。", "motion": "自然眨眼、轻微点头、小幅手势。"}
+		"scene": "人物正面半身，固定机位，商品在身旁桌面上，人物始终为主。", "motion": ""}
 }
 
 func DefaultBrollShot(id, title string) M {
@@ -514,64 +475,68 @@ func DefaultBrollShot(id, title string) M {
 		"t":            DraftScript(true),
 		"scene":        Str(sb[0]["scene"]),
 		"storyboard":   sb,
-		"sound_design": "以细腻真实的商品物理环境声为主，搭配一点极轻舒缓的氛围纯音乐配乐，绝对无人声对白",
+		"sound_design": "以细腻真实的商品物理环境声为主，搭配一点极轻舒缓的氛围纯音乐配乐，背景音乐不含人声",
 	}
 	shot["motion"] = FormatStoryboard(sb)
 	return shot
 }
-func (s *Store) createWithMode(name, mode string) (ProjectRef, error) {
+func (s *Store) CreateProject(name, mode string) (ProjectRef, error) {
+	s.action.Lock()
+	defer s.action.Unlock()
 	if s.Busy() {
 		return ProjectRef{}, errors.New("请等待任务结束")
 	}
 	if strings.TrimSpace(name) == "" {
 		return ProjectRef{}, errors.New("请填写项目名称")
 	}
-	mode = providers.NormalizeMode(mode)
+	if mode != providers.ModeTalkingHead && mode != providers.ModeVoiceoverBroll {
+		return ProjectRef{}, errors.New("请选择项目制作方式")
+	}
 	dir := filepath.Join(s.Dir, "projects", fmt.Sprint(time.Now().UnixNano()))
 	cfg, e := s.Defaults()
 	if e != nil {
 		return ProjectRef{}, e
 	}
 	cfg["name"] = name
+	cfg["mode"] = mode
 	var initialScript []M
 	if mode == providers.ModeVoiceoverBroll {
-		cfg["mode"] = mode
-		cfg["voiceover_audio_mode"] = providers.VoiceoverAudioMix
-		if Str(cfg["video_provider"]) == "aliyun" && providers.IsAliyunS2V("aliyun", Str(Obj(Obj(cfg["videos"])["aliyun"])["model"])) {
-			Obj(Obj(cfg["videos"])["aliyun"])["model"] = "wan3.0-video"
-		}
 		initialScript = []M{DefaultBrollShot("s01", "第一条旁白带货")}
 	} else {
 		initialScript = []M{DefaultTalkingHeadShot("s01", "第一条口播")}
 	}
-	if e := Write(filepath.Join(dir, "project.json"), cfg); e != nil {
+	if e := Write(filepath.Join(dir, "project.json"), projectFields(cfg)); e != nil {
 		return ProjectRef{}, e
 	}
 	if e := Write(filepath.Join(dir, "script.json"), initialScript); e != nil {
 		return ProjectRef{}, e
 	}
-	refs, e := s.importProject(dir)
-	if e != nil {
-		return ProjectRef{}, e
-	}
-	return refs[0], nil
+	return s.importProject(dir)
 }
 func (s *Store) Load(id string) (*Project, error) {
-	var ref ProjectRef
 	for _, r := range s.References() {
 		if r.ID == id {
-			ref = r
+			return s.loadProject(r)
 		}
 	}
-	if ref.ID == "" {
-		return nil, errors.New("工程不存在")
-	}
-	p := &Project{Ref: ref, Work: filepath.Join(ref.Root, "production"), State: M{"shots": M{}, "voices": M{}, "seedance_assets": M{}}}
-	if Exists(filepath.Join(ref.Root, "manifest.json")) {
-		p.Work = ref.Root
-	}
+	return nil, errors.New("工程不存在")
+}
+
+func (s *Store) loadProject(ref ProjectRef) (*Project, error) {
+	p := &Project{Ref: ref, Work: filepath.Join(ref.Root, "production")}
 	if e := Read(filepath.Join(ref.Root, "project.json"), &p.Config); e != nil {
 		return nil, e
+	}
+	if p.Config == nil || hasSecret(p.Config) {
+		return nil, errors.New("工程配置无效")
+	}
+	models, err := s.Defaults()
+	if err != nil {
+		return nil, err
+	}
+	for _, stage := range modelStages {
+		p.Config[stage+"_provider"] = models[stage+"_provider"]
+		p.Config[stage+"s"] = models[stage+"s"]
 	}
 	if e := Read(filepath.Join(ref.Root, "script.json"), &p.Script); e != nil {
 		return nil, e
@@ -580,16 +545,14 @@ func (s *Store) Load(id string) (*Project, error) {
 		if e := Read(filepath.Join(p.Work, "manifest.json"), &p.State); e != nil {
 			return nil, fmt.Errorf("任务状态损坏，未创建新任务：%w", e)
 		}
+	} else {
+		p.State = M{"shots": M{}, "voices": M{}}
 	}
 	if e := validateProject(p); e != nil {
 		return nil, e
 	}
-	p.Config = NormalizeConfig(p.Config)
-	for _, k := range []string{"shots", "voices", "seedance_assets"} {
-		if p.State[k] == nil {
-			p.State[k] = M{}
-		}
-	}
+	p.Config["ratio"] = portraitRatio
+	matchResolution(p.Config)
 	return p, nil
 }
 func (p *Project) Save() error { return Write(filepath.Join(p.Work, "manifest.json"), p.State) }
@@ -624,12 +587,7 @@ func (p *Project) TextConfig() M {
 }
 func (p *Project) ImageConfig() M {
 	c := Clone(Obj(Obj(p.Config["images"])[Str(p.Config["image_provider"])]))
-	if c == nil {
-		c = M{}
-	}
-	if Str(c["aspect_ratio"]) == "" && Str(p.Config["ratio"]) != "" {
-		c["aspect_ratio"] = p.Config["ratio"]
-	}
+	c["ratio"] = p.Config["ratio"]
 	return c
 }
 func (p *Project) VoiceConfig() M {
@@ -637,58 +595,49 @@ func (p *Project) VoiceConfig() M {
 }
 func (p *Project) VideoConfig() M {
 	c := Clone(Obj(Obj(p.Config["videos"])[Str(p.Config["video_provider"])]))
-	if c == nil {
-		c = M{}
-	}
 	c["ratio"], c["resolution"] = p.Config["ratio"], p.Config["resolution"]
-	if v := Obj(p.Config["output"])["duration"]; v != nil {
-		c["duration"] = v
-	} else {
-		c["duration"] = 15
-	}
 	return c
 }
 func (p *Project) Mode() string {
 	if p == nil {
 		return providers.ModeTalkingHead
 	}
-	return providers.NormalizeMode(Str(p.Config["mode"]))
+	return Str(p.Config["mode"])
 }
 func (p *Project) IsVoiceoverBroll() bool { return p.Mode() == providers.ModeVoiceoverBroll }
-func (p *Project) VoiceoverAudioMode() string {
-	if p == nil {
-		return providers.VoiceoverAudioMix
-	}
-	return providers.NormalizeVoiceoverAudioMode(Str(p.Config["voiceover_audio_mode"]))
-}
-func normalizeStoryboardSlice(raw any, fallbackScene string) []M {
-	defaults := DefaultBrollStoryboard()
-	var parsed []M
-	switch xs := raw.(type) {
+
+var errInvalidStoryboard = errors.New("旁白带货每条须包含 3–4 个有效分镜")
+
+func (p *Project) ShotStoryboard(shot M) []M {
+	var slots []M
+	switch xs := shot["storyboard"].(type) {
 	case []M:
-		for _, item := range xs {
-			if len(item) > 0 {
-				parsed = append(parsed, Clone(item))
-			}
-		}
+		slots = xs
 	case []any:
-		for _, rawItem := range xs {
-			if item := Obj(rawItem); len(item) > 0 {
-				parsed = append(parsed, Clone(item))
-			}
+		for _, x := range xs {
+			slots = append(slots, Obj(x))
 		}
 	}
-	if len(parsed) == 0 {
-		if sc := strings.TrimSpace(fallbackScene); sc != "" {
-			defaults[0]["scene"] = sc
+	if len(slots) < MinStoryboardShots || len(slots) > MaxStoryboardShots {
+		return nil
+	}
+	for _, slot := range slots {
+		if len(slot) == 0 {
+			return nil
 		}
-		return defaults
 	}
-	if len(parsed) > MaxStoryboardShots {
-		parsed = parsed[:MaxStoryboardShots]
-	}
-	for len(parsed) < MinStoryboardShots {
-		parsed = append(parsed, Clone(defaults[len(parsed)]))
+	return slots
+}
+
+// Normalize optional model output once, before saving a new draft.
+func normalizeStoryboardSlice(raw []any, scene string) []M {
+	defaults := DefaultBrollStoryboard()
+	parsed := make([]M, 0, len(raw))
+	for _, item := range raw {
+		if len(parsed) == MaxStoryboardShots {
+			break
+		}
+		parsed = append(parsed, Obj(item))
 	}
 	for i, slot := range parsed {
 		def := defaults[i]
@@ -706,8 +655,8 @@ func normalizeStoryboardSlice(raw any, fallbackScene string) []M {
 		if strings.TrimSpace(Str(slot["scene"])) == "" {
 			if v := strings.TrimSpace(Str(slot["visual"])); v != "" {
 				slot["scene"] = v
-			} else if i == 0 && strings.TrimSpace(fallbackScene) != "" {
-				slot["scene"] = fallbackScene
+			} else if i == 0 && strings.TrimSpace(scene) != "" {
+				slot["scene"] = scene
 			} else {
 				slot["scene"] = def["scene"]
 			}
@@ -724,62 +673,79 @@ func normalizeStoryboardSlice(raw any, fallbackScene string) []M {
 	}
 	return parsed
 }
-func (p *Project) ShotStoryboard(shot M) []M {
-	if shot == nil {
-		return DefaultBrollStoryboard()
-	}
-	return normalizeStoryboardSlice(shot["storyboard"], Str(shot["scene"]))
-}
 func (p *Project) SyncShotStoryboard(shot M) {
 	if shot == nil || !p.IsVoiceoverBroll() {
 		return
 	}
 	slots := p.ShotStoryboard(shot)
+	if len(slots) == 0 {
+		return
+	}
+	delete(slots[0], "transition")
 	shot["storyboard"] = slots
-	if sc := strings.TrimSpace(Str(slots[0]["scene"])); sc != "" {
-		shot["scene"] = sc
-	}
-	motion := FormatStoryboard(slots)
-	shot["motion"] = motion
-	if _, ok := shot["visual_action"]; ok {
-		shot["visual_action"] = motion
-	}
+	shot["scene"] = slots[0]["scene"]
+	shot["motion"] = FormatStoryboard(slots)
 }
+
+// SingleProduct uses the approved first picture without erasing the rest
+// of a project's storyboard. Toggling back restores the authored sequence.
+func (p *Project) SingleProduct(shot M) bool {
+	return p.IsVoiceoverBroll() && Bool(shot["single_product"])
+}
+
 func (p *Project) MaxAudioSeconds() float64 {
-	if !p.IsVoiceoverBroll() && providers.IsAliyunS2V(Str(p.Config["video_provider"]), Str(p.VideoConfig()["model"])) {
-		return 20
+	vendor, model := Str(p.Config["video_provider"]), Str(p.VideoConfig()["model"])
+	if model == "" {
+		return 45
 	}
-	return 15
+	return float64(providers.ReferenceAudioLimit(vendor, model))
 }
+
+func (p *Project) MaxSpeechSeconds() float64 {
+	vendor, model := Str(p.Config["video_provider"]), Str(p.VideoConfig()["model"])
+	if model == "" {
+		return 45
+	}
+	return float64(providers.PerformanceLimit(vendor, model, true))
+}
+
 func (p *Project) VoiceKey() string {
-	return Digest(M{"provider": p.Config["voice_provider"], "config": p.VoiceConfig(), "reference": Hash(p.Local(p.Config["voice_reference"]))})
+	return Digest(M{"provider": p.Config["voice_provider"], "config": p.VoiceConfig(), "reference": Hash(p.Local(p.Config["voice_reference"])), "name": p.Config["clone_name"]})
 }
+
+// An interrupted enrollment can finish after the shared voice model changes.
+func (p *Project) bindVoice(record M, voiceID string) {
+	record["voice_id"], record["status"] = voiceID, "ready"
+	Obj(p.State["voices"])[Str(record["fingerprint"])] = M{"voice_id": voiceID, "provider": record["provider"], "model": Obj(record["config"])["model"]}
+}
+
 func (p *Project) ImagePrompt(shot M) string {
 	return p.ImagePromptForSlot(shot, 0)
 }
 func (p *Project) ImagePromptForSlot(shot M, idx int) string {
 	if p.IsVoiceoverBroll() {
 		slots := p.ShotStoryboard(shot)
-		var slot M
-		if idx >= 0 && idx < len(slots) {
-			slot = slots[idx]
-		} else {
-			slot = slots[0]
+		if idx < 0 || idx >= len(slots) {
+			return ""
 		}
+		slot := slots[idx]
 		t := "图1是商品参考图，仅提取其中的真实商品本体，严格保持其外形、颜色、结构与比例，彻底忽略图1中的电商白底卡片边框、标题文字和促销标签；若原图瓶身或包装小字模糊则保持简洁留白，严禁编造乱码汉字。"
 		if Bool(slot["use_model"]) && p.Local(p.Config["avatar"]) != "" {
 			t += "图2是出镜模特参考图，保持同一人的面部特征与穿搭气质，自然佩戴或展示图1中的商品，人物神态放松自然、嘴唇保持自然闭合不开口，严禁对着镜头说话。"
 		} else {
 			t += "画面以商品商业实拍展示为主；如场景中出现手部局部或模特佩戴/使用展示，人物须神情自然且嘴唇保持闭合不开口，严禁人物对着镜头张嘴说话。"
 		}
-		return t + Str(slot["scene"]) + "整体 9:16 竖屏商业实拍质感，不添加任何字幕、价格、标签或宣传文字。"
+		return t + Str(slot["scene"]) + "按 " + Str(p.Config["ratio"]) + " 构图，自然实拍光线，保留真实包装，不添加字幕、价格或宣传文字。"
 	}
 	t := "图1是人物定妆照，仅保持同一人的面部特征、发型配饰与服装，去除图1原本手持物品、包装盒和杂乱背景；正面半身固定机位，嘴部清晰无遮挡。"
 	if p.Local(p.Config["product_image"]) != "" {
 		t += "图2是商品参考图，仅提取其中的真实商品本体，严格保持其外形、颜色和比例，彻底忽略图2中的电商白底卡片边框、标题文字和促销标签；若原图瓶身或包装小字模糊则保持简洁留白，严禁编造乱码汉字。"
 	}
-	return t + Str(shot["scene"]) + "整体自然实拍质感，不添加任何字幕、价格、标签或宣传文字。"
+	return t + Str(shot["scene"]) + "按 " + Str(p.Config["ratio"]) + " 构图，保留自然皮肤纹理，不添加任何字幕、价格、标签或宣传文字。"
 }
+
+// Saved media follows the creative inputs of its own video. Global provider
+// choices and output settings apply to the next request, not to finished files.
 func (p *Project) imageFingerprint(shot M) string {
 	return p.imageFingerprintSlot(shot, 0)
 }
@@ -793,11 +759,9 @@ func (p *Project) imageFingerprintSlot(shot M, idx int) string {
 			prod = Hash(file)
 		}
 		return Digest(M{
-			"provider": p.Config["image_provider"],
-			"photo":    Hash(p.Local(p.Config["avatar"])),
-			"product":  prod,
-			"config":   p.ImageConfig(),
-			"scene":    Str(shot["scene"]),
+			"photo":   Hash(p.Local(p.Config["avatar"])),
+			"product": prod,
+			"scene":   Str(shot["scene"]),
 		})
 	}
 	slots := p.ShotStoryboard(shot)
@@ -820,96 +784,98 @@ func (p *Project) imageFingerprintSlot(shot M, idx int) string {
 		}
 	}
 	return Digest(M{
-		"mode":     p.Mode(),
-		"slot":     idx,
-		"provider": p.Config["image_provider"],
-		"product":  prod,
-		"model":    modelPhoto,
-		"config":   p.ImageConfig(),
-		"scene":    Str(slot["scene"]),
+		"mode":    p.Mode(),
+		"slot":    idx,
+		"product": prod,
+		"model":   modelPhoto,
+		"scene":   Str(slot["scene"]),
 	})
 }
-func (p *Project) voiceoverVideoFingerprint(shot M) string {
+
+// Reference audio is an explicit choice for this video, independent of other
+// recordings that may still be available for preview.
+func UsesReference(shot M) bool {
+	return Bool(shot["use_reference"])
+}
+
+func (p *Project) videoMatches(shot, video M) bool {
+	return p.FingerprintMatches(shot, "video", Str(video["fingerprint"]))
+}
+
+func (p *Project) videoFingerprint(shot M) string {
 	id := Str(shot["id"])
-	slots := p.ShotStoryboard(shot)
-	slotInfos := make([]M, 0, len(slots))
-	for i := range slots {
-		stKey := ImageStageKey(i)
-		im := p.Record(id, stKey)
-		slotInfos = append(slotInfos, M{
-			"slot":     i,
-			"sha256":   im["sha256"],
-			"input_fp": p.imageFingerprintSlot(shot, i),
-		})
+	im := p.Record(id, "image")
+	inputs := M{
+		"mode": p.Mode(),
+		"text": shot["t"], "image": im["sha256"], "image_input": p.imageFingerprint(shot),
 	}
-	au := p.Record(id, "audio")
-	audioMode := p.VoiceoverAudioMode()
-	var audioHash, audioInput any
-	if audioMode == providers.VoiceoverAudioNative {
-		audioHash = au["sha256"]
-		audioInput = p.Fingerprint(shot, "audio")
+	if UsesReference(shot) {
+		au := p.Record(id, "audio")
+		inputs["audio"], inputs["seconds"] = au["sha256"], au["seconds"]
+		inputs["audio_input"] = p.Fingerprint(shot, "audio")
 	}
-	return Digest(M{
-		"mode":                 p.Mode(),
-		"voiceover_audio_mode": audioMode,
-		"provider":             p.Config["video_provider"],
-		"config":               p.VideoConfig(),
-		"images":               slotInfos,
-		"audio":                audioHash,
-		"audio_input":          audioInput,
-		"seconds":              au["seconds"],
-		"motion":               shot["motion"],
-		"sound_design":         shot["sound_design"],
-		"storyboard":           slots,
-		"seedance_asset":       shot["seedance_asset"],
-	})
-}
-func (p *Project) videoFingerprintWithImageFP(shot M, imgFP string) string {
-	im, au := p.Record(Str(shot["id"]), "image"), p.Record(Str(shot["id"]), "audio")
-	var asset any
-	if p.Config["video_provider"] == "volcengine" {
-		asset = Obj(p.State["seedance_assets"])[Str(shot["id"])]
-	}
-	return Digest(M{
-		"provider":       p.Config["video_provider"],
-		"config":         p.VideoConfig(),
-		"image":          im["sha256"],
-		"audio":          au["sha256"],
-		"image_input":    imgFP,
-		"audio_input":    p.Fingerprint(shot, "audio"),
-		"seconds":        au["seconds"],
-		"motion":         shot["motion"],
-		"asset":          asset,
-		"seedance_asset": shot["seedance_asset"],
-	})
-}
-func (p *Project) exportFingerprintWithVideoFP(shot M, vidFP string) string {
-	return Digest(M{
-		"video":          vidFP,
-		"video_hash":     p.Record(Str(shot["id"]), "video")["sha256"],
-		"audio":          p.Record(Str(shot["id"]), "audio")["sha256"],
-		"output":         p.Config["output"],
-		"text":           shot["t"],
-		"enrolled_voice": Obj(Obj(p.State["voices"])[p.VoiceKey()])["voice_id"],
-	})
-}
-func (p *Project) Fingerprint(shot M, stage string) string {
-	if stage == "export" || stage == "raw_export" {
-		if p.IsVoiceoverBroll() {
-			return p.exportFingerprintWithVideoFP(shot, p.voiceoverVideoFingerprint(shot))
+	if p.IsVoiceoverBroll() {
+		inputs["sound_design"] = shot["sound_design"]
+		inputs["target_seconds"] = shot["target_seconds"]
+		if p.SingleProduct(shot) {
+			inputs["product_motion"] = shot["product_motion"]
+		} else {
+			slots := p.ShotStoryboard(shot)
+			inputs["storyboard"] = slots
+			for i := 1; i < len(slots); i++ {
+				stage := ImageStageKey(i)
+				inputs[stage] = M{"sha256": p.Record(id, stage)["sha256"], "input": p.imageFingerprintSlot(shot, i)}
+			}
 		}
-		return p.exportFingerprintWithVideoFP(shot, p.Fingerprint(shot, "video"))
+	} else {
+		inputs["motion"] = shot["motion"]
+		if im["source"] == "portrait" {
+			inputs["portrait"] = Hash(p.Local(p.Config["avatar"]))
+		}
+		if file := p.Local(p.Config["product_image"]); file != "" {
+			inputs["product_reference"] = Hash(file)
+		}
+	}
+	return Digest(inputs)
+}
+
+func (p *Project) Fingerprint(shot M, stage string) string {
+	if stage == "export" {
+		video := p.Record(Str(shot["id"]), "video")
+		return Digest(M{"input": p.videoFingerprint(shot), "video_hash": video["sha256"]})
 	}
 	if idx, ok := ImageStageIndex(stage); ok {
 		return p.imageFingerprintSlot(shot, idx)
 	}
 	if stage == "audio" {
-		return Digest(M{"voice": p.VoiceKey(), "text": shot["t"], "enrolled_voice": Obj(Obj(p.State["voices"])[p.VoiceKey()])["voice_id"]})
+		r := p.Record(Str(shot["id"]), "audio")
+		if r["provider"] == "local" {
+			return recordingFingerprint(shot, Str(r["sha256"]))
+		}
+		return p.speechFingerprint(shot)
 	}
-	if p.IsVoiceoverBroll() {
-		return p.voiceoverVideoFingerprint(shot)
+	return p.videoFingerprint(shot)
+}
+
+func (p *Project) speechFingerprint(shot M) string {
+	return Digest(M{
+		"text": shot["t"], "voice": shot["voice_id"],
+		"provider": shot["voice_provider"], "model": shot["voice_model"],
+	})
+}
+
+func (p *Project) SelectedVoice(shot M) string {
+	if shot["voice_provider"] != p.Config["voice_provider"] || shot["voice_model"] != p.VoiceConfig()["model"] {
+		return ""
 	}
-	return p.videoFingerprintWithImageFP(shot, p.imageFingerprint(shot))
+	return Str(shot["voice_id"])
+}
+
+func (p *Project) VoiceID(shot M) string {
+	if voice := strings.TrimSpace(p.SelectedVoice(shot)); voice != "" {
+		return voice
+	}
+	return Str(Obj(Obj(p.State["voices"])[p.VoiceKey()])["voice_id"])
 }
 
 func (p *Project) FingerprintMatches(shot M, stage, saved string) bool {
@@ -949,13 +915,10 @@ func (s *Store) SaveScene(id string, shot M) error {
 	if strings.TrimSpace(Str(shot["t"])) == "" {
 		return errors.New("文案不能为空")
 	}
-	if _, ok := shot["spoken_text"]; ok {
-		shot["spoken_text"] = shot["t"]
-	}
-	if _, ok := shot["visual_action"]; ok {
-		shot["visual_action"] = shot["motion"]
-	}
 	if p.IsVoiceoverBroll() {
+		if len(p.ShotStoryboard(shot)) == 0 {
+			return errInvalidStoryboard
+		}
 		p.SyncShotStoryboard(shot)
 	}
 	for _, st := range AllShotCheckStages {
@@ -1019,10 +982,6 @@ func (s *Store) RemoveStoryboardSlot(project, id string, index int) error {
 		}
 	}
 	shot["storyboard"] = slots
-	delete(shot, "image_override")
-	if path := Str(slots[0]["image_override"]); path != "" {
-		shot["image_override"] = path
-	}
 	p.SyncShotStoryboard(shot)
 	records := Obj(Obj(p.State["shots"])[id])
 	for i := index; i < len(slots); i++ {
@@ -1083,7 +1042,6 @@ func (s *Store) DeleteScene(projectID, shotID string) error {
 	}
 	p.Script = append(p.Script[:idx], p.Script[idx+1:]...)
 	delete(Obj(p.State["shots"]), shotID)
-	delete(Obj(p.State["seedance_assets"]), shotID)
 	if e := Write(filepath.Join(p.Ref.Root, "script.json"), p.Script); e != nil {
 		return e
 	}
@@ -1188,29 +1146,12 @@ func (s *Store) SaveConfig(id string, c M) error {
 	if p.Unresolved() && Digest(c) != Digest(p.Config) {
 		return errors.New("请先处理工程中未解决的云端任务，再更换配置")
 	}
-	if p.IsVoiceoverBroll() {
-		c["mode"] = providers.ModeVoiceoverBroll
-		c["voiceover_audio_mode"] = providers.NormalizeVoiceoverAudioMode(Str(c["voiceover_audio_mode"]))
-	} else {
-		delete(c, "mode")
-		delete(c, "voiceover_audio_mode")
-	}
-	for _, k := range []string{"text_provider", "image_provider", "voice_provider", "video_provider"} {
-		if !contains(providers.SupportedVendors, Str(c[k])) {
-			return errors.New("仅支持阿里百炼、MiniMax、字节火山引擎")
-		}
-	}
-	if !contains([]string{"480P", "720P", "768P", "1080P", "2K"}, Str(c["resolution"])) {
-		return errors.New("分辨率无效")
-	}
-	if c["output"] == nil {
-		c["output"] = M{}
-	}
-	Obj(c["output"])["duration"] = 15
+	c["mode"] = p.Mode()
+	c["ratio"] = portraitRatio
 	if e := ValidateConfig(c); e != nil {
 		return e
 	}
-	if e := Write(filepath.Join(p.Ref.Root, "project.json"), c); e != nil {
+	if e := Write(filepath.Join(p.Ref.Root, "project.json"), projectFields(c)); e != nil {
 		return e
 	}
 	p.Config = c
@@ -1256,14 +1197,7 @@ func (s *Store) ImportAsset(id, kind, file string) error {
 		return e
 	}
 	p.Config[kind], _ = filepath.Rel(p.Ref.Root, target)
-	if kind == "voice_reference" {
-		for k, v := range Obj(p.State["voices"]) {
-			if Str(Obj(v)["source"]) == "builtin" {
-				delete(Obj(p.State["voices"]), k)
-			}
-		}
-	}
-	if e := Write(filepath.Join(p.Ref.Root, "project.json"), p.Config); e != nil {
+	if e := Write(filepath.Join(p.Ref.Root, "project.json"), projectFields(p.Config)); e != nil {
 		return e
 	}
 	return p.Invalidate()
@@ -1354,7 +1288,7 @@ func (s *Store) ApplyCandidateToShot(projectID, shotID, candidateID string) erro
 	}
 	cand := cands[idx]
 
-	for _, k := range []string{"title", "t", "spoken_text", "hook_type", "hook", "body", "cta", "observed_facts", "motion", "visual_action", "estimated_seconds", "sound_design"} {
+	for _, k := range []string{"title", "t", "hook_type", "hook", "body", "cta", "observed_facts", "motion", "estimated_seconds", "sound_design"} {
 		if v, ok := cand[k]; ok && v != nil && Str(v) != "" {
 			shot[k] = v
 		} else {
@@ -1368,7 +1302,10 @@ func (s *Store) ApplyCandidateToShot(projectID, shotID, candidateID string) erro
 				oldOverrides[fmt.Sprint(i)] = ov
 			}
 		}
-		sb := normalizeStoryboardSlice(cand["storyboard"], Str(cand["scene"]))
+		sb := p.ShotStoryboard(cand)
+		if len(sb) == 0 {
+			return errInvalidStoryboard
+		}
 		for i, newSlot := range sb {
 			if _, ok := p.Require(shot, ImageStageKey(i), true); ok == nil {
 				if ov := oldOverrides[fmt.Sprint(i)]; ov != "" {
@@ -1397,6 +1334,14 @@ func (s *Store) ApplyCandidateToShot(projectID, shotID, candidateID string) erro
 }
 
 // AddCandidateToScript promotes one AI candidate into a new shot in script.json.
+func (p *Project) untouchedStarter() bool {
+	if len(p.Script) != 1 || !IsPlaceholderScript(Str(p.Script[0]["t"])) {
+		return false
+	}
+	first := p.Script[0]
+	return len(Obj(Obj(p.State["shots"])[Str(first["id"])])) == 0
+}
+
 func (s *Store) AddCandidateToScript(projectID, candidateID string) (string, error) {
 	s.action.Lock()
 	defer s.action.Unlock()
@@ -1413,9 +1358,12 @@ func (s *Store) AddCandidateToScript(projectID, candidateID string) (string, err
 		return "", errors.New("未找到所选候选文案")
 	}
 	shot := Clone(cands[idx])
+	if p.IsVoiceoverBroll() && len(p.ShotStoryboard(shot)) == 0 {
+		return "", errInvalidStoryboard
+	}
 	shotID := uniqueShotID(p.Script, time.Now().UnixNano())
 	shot["id"] = shotID
-	if len(p.Script) == 1 && (Str(p.Script[0]["t"]) == "请填写本条口播文案。" || Str(p.Script[0]["t"]) == "请填写本条画外音旁白文案。") {
+	if p.untouchedStarter() {
 		p.Script = []M{shot}
 	} else {
 		p.Script = append(p.Script, shot)

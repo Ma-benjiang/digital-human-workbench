@@ -4,6 +4,9 @@ import "errors"
 
 // Remaining preserves queued work across restarts without silently creating tasks.
 func (s *Store) Remaining(j Job) ([]string, error) {
+	if j.Stage == "performance" {
+		return nil, errors.New("请在项目中恢复已提交的任务；生成新样片需重新确认费用")
+	}
 	p, e := s.Load(j.Project)
 	if e != nil {
 		return nil, e

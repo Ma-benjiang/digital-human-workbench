@@ -19,15 +19,22 @@ import (
 
 type Factory func(string, M, string) providers.Adapter
 type Engine struct {
-	Store        *Store
-	Factory      Factory
-	PollInterval time.Duration
-	Download     func(context.Context, string, string) error
-	Measure      func(string) (float64, error)
-	FFmpeg       func() string
-	mu           sync.Mutex
-	cancel       context.CancelFunc
-	done         chan struct{}
+	Store         *Store
+	Factory       Factory
+	PollInterval  time.Duration
+	Download      func(context.Context, string, string) error
+	Measure       func(string) (float64, error)
+	mu            sync.Mutex
+	cancel        context.CancelFunc
+	done          chan struct{}
+	scriptSeconds int
+}
+
+// UseScriptSeconds sets the talking-head writing budget for the next text job.
+func (e *Engine) UseScriptSeconds(seconds int) {
+	e.mu.Lock()
+	e.scriptSeconds = seconds
+	e.mu.Unlock()
 }
 
 func NewEngine(s *Store) *Engine {
@@ -61,17 +68,22 @@ func (p *Project) SetStage(id, stage string, r M) {
 }
 func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 	provider, c := stageConfig(p, stage)
+	if provider == "" || Str(c["model"]) == "" {
+		return providers.Input{}, fmt.Errorf("请在「账号设置」选择%s模型", StageTitle(ModelStage(stage)))
+	}
 	baseStage := BaseProviderStage(stage)
+	if baseStage == "text" || baseStage == "image" {
+		c = Clone(c)
+		c["ratio"] = p.Config["ratio"]
+	}
 	in := providers.Input{
-		Provider:  provider,
-		Stage:     baseStage,
-		Mode:      p.Mode(),
-		AudioMode: p.VoiceoverAudioMode(),
-		Config:    c,
-		Count:     count,
-		Avatar:    p.Local(p.Config["avatar"]),
-		Product:   p.Local(p.Config["product_image"]),
-		Reference: p.Local(p.Config["voice_reference"]),
+		Provider: provider,
+		Stage:    baseStage,
+		Mode:     p.Mode(),
+		Config:   c,
+		Count:    count,
+		Avatar:   p.Local(p.Config["avatar"]),
+		Product:  p.Local(p.Config["product_image"]),
 	}
 	if stage == "text" {
 		var usedHooks, openings []string
@@ -115,7 +127,8 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 		return in, nil
 	}
 	if stage == "enroll" {
-		in.VoiceID = Str(c["voice_id"])
+		in.VoiceID = strings.TrimSpace(Str(p.Config["clone_name"]))
+		in.Reference = p.Local(p.Config["voice_reference"])
 		return in, nil
 	}
 	shot, e := p.Find(id)
@@ -123,6 +136,9 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 		return in, e
 	}
 	in.Shot = Clone(shot)
+	delete(in.Shot, "voice_id")
+	delete(in.Shot, "voice_provider")
+	delete(in.Shot, "voice_model")
 	if idx, ok := ImageStageIndex(stage); ok {
 		in.Shot["prompt"] = p.ImagePromptForSlot(shot, idx)
 		if p.IsVoiceoverBroll() {
@@ -135,20 +151,38 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 		in.Shot["prompt"] = p.ImagePrompt(shot)
 	}
 	if stage == "audio" {
-		in.VoiceID = Str(c["voice_id"])
-		if in.VoiceID == "" {
-			in.VoiceID = Str(Obj(Obj(p.State["voices"])[p.VoiceKey()])["voice_id"])
+		if !UsesReference(shot) || IsPlaceholderScript(Str(shot["t"])) {
+			return in, errors.New("请先填写台词并选择参考音频")
 		}
+		in.VoiceID = p.VoiceID(shot)
 	}
 	if stage == "video" {
-		au, e := p.Require(shot, "audio", true)
-		if e != nil {
-			return in, e
+		if IsPlaceholderScript(Str(shot["t"])) {
+			return in, errors.New("请先填写本条视频的台词")
 		}
-		in.Audio = Str(au["path"])
-		in.Seconds = Num(au["seconds"])
+		in.NativeSpeech = !UsesReference(shot)
+		timing := p.VideoTiming(shot)
+		in.Seconds, in.TargetSeconds = timing.Seconds, timing.TargetSeconds
+		if !in.NativeSpeech {
+			au, err := p.Require(shot, "audio", true)
+			if err != nil {
+				return in, err
+			}
+			in.Audio = Str(au["path"])
+		}
 		if p.IsVoiceoverBroll() {
 			sb := p.ShotStoryboard(shot)
+			if p.SingleProduct(shot) {
+				im, err := p.Require(shot, "image", true)
+				if err != nil {
+					return in, err
+				}
+				in.Image = Str(im["path"])
+				in.Images = []string{in.Image}
+				delete(in.Shot, "storyboard")
+				delete(in.Shot, "motion")
+				return in, nil
+			}
 			if len(sb) < MinStoryboardShots || len(sb) > MaxStoryboardShots {
 				return in, errors.New("不出镜旁白带货须配置 3–4 个分镜")
 			}
@@ -170,9 +204,34 @@ func (p *Project) Input(id, stage string, count int) (providers.Input, error) {
 				return in, e
 			}
 			in.Image = Str(im["path"])
+			if providers.IsPerformanceModel(in.Provider, Str(c["model"])) && in.Product != "" && Hash(in.Product) != Str(im["sha256"]) {
+				in.Images = []string{in.Image, in.Product}
+			}
 		}
 	}
 	return in, nil
+}
+
+// VideoTiming keeps the recording length separate from the planned clip length.
+func (p *Project) VideoTiming(shot M) providers.Input {
+	in := providers.Input{Provider: Str(p.Config["video_provider"]), Config: p.VideoConfig()}
+	minimum := 2
+	if p.IsVoiceoverBroll() {
+		in.TargetSeconds = int(Num(shot["target_seconds"]))
+		if !p.SingleProduct(shot) {
+			minimum = providers.MinShotSeconds * len(p.ShotStoryboard(shot))
+		}
+	}
+	if UsesReference(shot) {
+		in.Seconds = Num(p.Record(Str(shot["id"]), "audio")["seconds"])
+		if in.TargetSeconds == 0 && in.Seconds < float64(minimum) {
+			in.TargetSeconds = minimum
+		}
+	} else {
+		_, estimate := EstimateSpeech(Str(shot["t"]))
+		in.Seconds = max(float64(minimum), estimate)
+	}
+	return in
 }
 
 // Check reports why a generation cannot start, without creating a task or contacting a provider.
@@ -213,6 +272,9 @@ func (e *Engine) checkInputs(p *Project, stage string, ids []string, count int, 
 			if er != nil {
 				return er
 			}
+			if p.SingleProduct(shot) {
+				return errors.New("商品单图只需确认一张商品图")
+			}
 			for i := range p.ShotStoryboard(shot) {
 				stKey := ImageStageKey(i)
 				r := p.StageRecord(id, stKey)
@@ -229,7 +291,7 @@ func (e *Engine) checkInputs(p *Project, stage string, ids []string, count int, 
 				if er != nil {
 					return er
 				}
-				key, er := s.Key(providers.KeyFor("image", in.Provider))
+				key, er := s.Key(providers.KeyName(in.Provider))
 				if er != nil {
 					return er
 				}
@@ -252,7 +314,12 @@ func (e *Engine) checkInputs(p *Project, stage string, ids []string, count int, 
 		if er != nil {
 			return er
 		}
-		key, er := s.Key(providers.KeyFor(BaseProviderStage(stage), in.Provider))
+		if stage == "text" {
+			e.mu.Lock()
+			in.TargetSeconds = e.scriptSeconds
+			e.mu.Unlock()
+		}
+		key, er := s.Key(providers.KeyName(in.Provider))
 		if er != nil {
 			return er
 		}
@@ -283,6 +350,10 @@ func (e *Engine) saveJob(j Job) error {
 
 // Start durably records one task. No HTTP calls occur until it is saved.
 func (e *Engine) Start(project, stage string, ids []string, count int, force, resume bool) error {
+	return e.start(project, stage, ids, count, force, resume, nil)
+}
+
+func (e *Engine) start(project, stage string, ids []string, count int, force, resume bool, plan *Performance) error {
 	s := e.Store
 	s.action.Lock()
 	defer s.action.Unlock()
@@ -300,7 +371,18 @@ func (e *Engine) Start(project, stage string, ids []string, count int, force, re
 		return err
 	}
 	ids = normalizeStageIDs(stage, ids)
-	if err = e.preflight(p, stage, ids, count, force, resume); err != nil {
+	if plan != nil {
+		var current Performance
+		current, err = e.planPerformance(p, ids[0], count, plan.FFmpeg, plan.options)
+		if err == nil && current != *plan {
+			err = errors.New("素材或服务已更改，请重新确认生成范围")
+		}
+	} else if stage == "performance" {
+		err = errors.New("请在自然演绎中确认本次生成数量")
+	} else {
+		err = e.preflight(p, stage, ids, count, force, resume)
+	}
+	if err != nil {
 		reset()
 		return err
 	}
@@ -309,10 +391,10 @@ func (e *Engine) Start(project, stage string, ids []string, count int, force, re
 		reset()
 		return err
 	}
-	e.launch(j)
+	e.launch(j, plan)
 	return nil
 }
-func (e *Engine) launch(j Job) {
+func (e *Engine) launch(j Job, plan *Performance) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.mu.Lock()
 	e.cancel = cancel
@@ -330,7 +412,12 @@ func (e *Engine) launch(j Job) {
 				if err = ctx.Err(); err != nil {
 					break
 				}
-				if err = e.run(ctx, j, id); err != nil {
+				if plan != nil {
+					err = e.runPerformance(ctx, j, *plan)
+				} else {
+					err = e.run(ctx, j, id)
+				}
+				if err != nil {
 					break
 				}
 			}
@@ -402,6 +489,13 @@ func (e *Engine) run(ctx context.Context, j Job, id string) error {
 }
 
 func (e *Engine) runStage(ctx context.Context, j Job, id, stage string) error {
+	return e.runInput(ctx, j, id, stage, nil)
+}
+
+func (e *Engine) runInput(ctx context.Context, j Job, id, stage string, prepared *providers.Input) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p, err := e.Store.Load(j.Project)
 	if err != nil {
 		return err
@@ -429,13 +523,27 @@ func (e *Engine) runStage(ctx context.Context, j Job, id, stage string) error {
 		return errors.New("没有可恢复的云端任务；不会重新提交")
 	}
 	if stage == "text" || (r["status"] != "pending" && r["status"] != "download_failed") {
-		in, er := p.Input(id, stage, j.Count)
+		var in providers.Input
+		var er error
+		if prepared != nil {
+			in = *prepared
+		} else {
+			in, er = p.Input(id, stage, j.Count)
+		}
 		if er != nil {
 			return er
+		}
+		if stage == "text" && prepared == nil {
+			e.mu.Lock()
+			in.TargetSeconds = e.scriptSeconds
+			e.mu.Unlock()
 		}
 		if stage == "image" && !j.Force && !p.IsVoiceoverBroll() {
 			for _, other := range p.Script {
 				or := p.Record(Str(other["id"]), "image")
+				if or["provider"] != in.Provider || Obj(or["config"])["model"] != in.Config["model"] {
+					continue
+				}
 				if p.FingerprintMatches(in.Shot, "image", Str(or["fingerprint"])) && or["status"] == "ready" && Hash(Str(or["path"])) == Str(or["sha256"]) {
 					copy := Clone(or)
 					copy["reused_from"] = other["id"]
@@ -444,7 +552,7 @@ func (e *Engine) runStage(ctx context.Context, j Job, id, stage string) error {
 				}
 			}
 		}
-		key, er := e.Store.Key(providers.KeyFor(BaseProviderStage(stage), in.Provider))
+		key, er := e.Store.Key(providers.KeyName(in.Provider))
 		if er != nil {
 			return er
 		}
@@ -453,10 +561,30 @@ func (e *Engine) runStage(ctx context.Context, j Job, id, stage string) error {
 			return er
 		}
 		fp := ""
-		if stage != "text" && stage != "enroll" {
-			fp = p.Fingerprint(in.Shot, stage)
+		if stage == "enroll" {
+			fp = p.VoiceKey()
+		} else if stage == "audio" {
+			shot, _ := p.Find(id)
+			fp = p.speechFingerprint(shot)
+		} else if stage == "video" {
+			shot, _ := p.Find(id)
+			fp = p.videoFingerprint(shot)
+		} else if stage != "text" && stage != "enroll" {
+			// Fingerprint the saved inputs, not the provider request.
+			shot, _ := p.Find(id)
+			fp = p.Fingerprint(shot, stage)
+		}
+		if stage == "video" {
+			p.keepPreviousVideo(id)
 		}
 		r = M{"status": "submitting", "fingerprint": fp, "snapshot": in, "provider": in.Provider, "config": in.Config, "started": time.Now().UTC(), "previous": archive(r)}
+		if j.Stage == "performance" && stage == "video" {
+			mode := in.Cinema
+			if in.SourceTaskID != "" {
+				mode = "regenerate"
+			}
+			r["take"] = M{"style": in.Shot["performance_style"], "mode": mode, "native": in.NativeSpeech, "batch": in.Shot["performance_batch"], "duration": in.TargetSeconds}
+		}
 		p.SetStage(id, stage, r)
 		if err = p.Save(); err != nil {
 			return err
@@ -487,7 +615,7 @@ func (e *Engine) runStage(ctx context.Context, j Job, id, stage string) error {
 	}
 	provider := Str(r["provider"])
 	config := Obj(r["config"])
-	key, err := e.Store.Key(providers.KeyFor(BaseProviderStage(stage), provider))
+	key, err := e.Store.Key(providers.KeyName(provider))
 	if err != nil {
 		return err
 	}
@@ -563,9 +691,7 @@ func (e *Engine) finish(ctx context.Context, p *Project, j Job, id, stage string
 		if result.VoiceID == "" {
 			return errors.New("服务未返回音色 ID")
 		}
-		r["voice_id"] = result.VoiceID
-		r["status"] = "ready"
-		Obj(p.State["voices"])[p.VoiceKey()] = M{"voice_id": result.VoiceID, "provider": r["provider"], "model": Obj(r["config"])["model"]}
+		p.bindVoice(r, result.VoiceID)
 		return p.Save()
 	}
 	ext := result.Extension
@@ -589,6 +715,9 @@ func (e *Engine) finish(ctx context.Context, p *Project, j Job, id, stage string
 		return err
 	}
 	r["path"], r["sha256"], r["status"], r["review"], r["message"] = file, Hash(file), "ready", M{"accepted": false}, ""
+	if stage == "video" && r["take"] != nil {
+		p.addTake(id, r)
+	}
 	if stage == "audio" {
 		seconds, er := e.Measure(file)
 		if er != nil {
@@ -604,17 +733,6 @@ func (e *Engine) finish(ctx context.Context, p *Project, j Job, id, stage string
 	}
 	if err = p.Save(); err != nil {
 		return err
-	}
-	if stage == "video" && p.IsVoiceoverBroll() && p.VoiceoverAudioMode() == providers.VoiceoverAudioMix && e.FFmpeg != nil {
-		if ff := strings.TrimSpace(e.FFmpeg()); ff != "" {
-			if auPath := Str(p.Record(id, "audio")["path"]); Exists(auPath) {
-				previewFile := filepath.Join(p.Work, "assets", id+"-preview-"+j.ID+".mp4")
-				if mixErr := media.ExportWithMode(ctx, ff, file, auPath, previewFile, media.AudioModeMix); mixErr == nil {
-					r["preview_path"] = previewFile
-					_ = p.Save()
-				}
-			}
-		}
 	}
 	e.notify()
 	return nil
@@ -751,7 +869,9 @@ func CleanSpokenScript(s string) string {
 	return strings.TrimSpace(out)
 }
 
-func countSpeechRunes(s string) int {
+// EstimateSpeech allows about 1.5 seconds for breathing in a 52-character
+// short script. Scale the allowance down for short lines and up for long reads.
+func EstimateSpeech(s string) (int, float64) {
 	n := 0
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsPunct(r) {
@@ -759,22 +879,12 @@ func countSpeechRunes(s string) int {
 		}
 		n++
 	}
-	return n
+	seconds := float64(n)/4.5 + float64(n)*1.5/52
+	return n, math.Round(seconds*10) / 10
 }
 
 // FormatStoryboard converts a slice of storyboard shots into an editable timecode script summary.
-func FormatStoryboard(v any) string {
-	var rawList []M
-	switch xs := v.(type) {
-	case []M:
-		rawList = xs
-	case []any:
-		for _, item := range xs {
-			if m := Obj(item); len(m) > 0 {
-				rawList = append(rawList, m)
-			}
-		}
-	}
+func FormatStoryboard(rawList []M) string {
 	if len(rawList) == 0 {
 		return ""
 	}
@@ -811,11 +921,6 @@ func FormatStoryboard(v any) string {
 	return strings.Join(lines, "\n")
 }
 
-// ParseDrafts decodes, validates, cleans, and normalizes structured draft objects from model output.
-func ParseDrafts(raw string, count int) ([]M, error) {
-	return ParseDraftsForMode(raw, count, providers.ModeTalkingHead)
-}
-
 // ParseDraftsForMode decodes and validates drafts according to project creation mode (requiring 3-4 storyboard scenes in voiceover_broll).
 func ParseDraftsForMode(raw string, count int, mode string) ([]M, error) {
 	text := extractJSONArray(raw)
@@ -831,62 +936,49 @@ func ParseDraftsForMode(raw string, count int, mode string) ([]M, error) {
 	if count > 0 && len(drafts) != count {
 		return nil, fmt.Errorf("模型返回 %d 条，预期 %d 条；原文已保存在文案产物中", len(drafts), count)
 	}
-	isBroll := providers.NormalizeMode(mode) == providers.ModeVoiceoverBroll
+	isBroll := mode == providers.ModeVoiceoverBroll
 	for _, d := range drafts {
-		var beats []string
+		if d == nil {
+			return nil, errors.New("模型返回空文案条目")
+		}
 		for _, k := range []string{"hook", "body", "cta"} {
 			if cleaned := CleanSpokenScript(Str(d[k])); cleaned != "" {
 				d[k] = cleaned
-				beats = append(beats, cleaned)
 			}
 		}
-		spoken := CleanSpokenScript(Str(d["spoken_text"]))
-		if spoken == "" {
-			spoken = CleanSpokenScript(Str(d["t"]))
-		}
-		if spoken == "" && len(beats) > 0 {
-			spoken = CleanSpokenScript(strings.Join(beats, ""))
-		}
+		line, _ := d["spoken_text"].(string)
+		spoken := CleanSpokenScript(line)
 		if spoken == "" {
 			return nil, errors.New("模型返回空文案，原文已保留")
 		}
-		d["spoken_text"] = spoken
+		// Translate the writer's response once. Project data has one source of truth.
+		action := strings.TrimSpace(Str(d["visual_action"]))
+		delete(d, "spoken_text")
+		delete(d, "visual_action")
 		d["t"] = spoken
 
 		if isBroll {
 			rawList, _ := d["storyboard"].([]any)
-			if len(rawList) == 0 {
-				if sbM, ok := d["storyboard"].([]M); ok {
-					for _, m := range sbM {
-						rawList = append(rawList, m)
-					}
-				}
-			}
-			if len(rawList) < MinStoryboardShots {
+			if len(rawList) < MinStoryboardShots || len(rawList) > MaxStoryboardShots {
 				return nil, errors.New("不出镜旁白带货每条须包含 3–4 个分镜，原文已保存在文案产物中")
+			}
+			for _, item := range rawList {
+				if len(Obj(item)) == 0 {
+					return nil, errInvalidStoryboard
+				}
 			}
 			sb := normalizeStoryboardSlice(rawList, Str(d["scene"]))
 			d["storyboard"] = sb
 			if Str(d["scene"]) == "" {
 				d["scene"] = Str(sb[0]["scene"])
 			}
-			motion := FormatStoryboard(sb)
-			d["visual_action"] = motion
-			d["motion"] = motion
+			d["motion"] = FormatStoryboard(sb)
 			sd := strings.TrimSpace(Str(d["sound_design"]))
 			if sd == "" {
 				sd = "以细腻真实的商品物理环境声为主，搭配一点极轻舒缓的氛围纯音乐配乐，绝对无人声对白"
 			}
 			d["sound_design"] = sd
 		} else {
-			action := strings.TrimSpace(Str(d["visual_action"]))
-			if action == "" {
-				action = strings.TrimSpace(Str(d["motion"]))
-			}
-			if action == "" {
-				action = "主播面对镜头自然说话，自然眨眼并轻微点头，嘴部始终清晰无遮挡。"
-			}
-			d["visual_action"] = action
 			d["motion"] = action
 			if Str(d["scene"]) == "" {
 				d["scene"] = "人物正面半身，商品在身旁，固定机位"
@@ -894,7 +986,7 @@ func ParseDraftsForMode(raw string, count int, mode string) ([]M, error) {
 		}
 
 		if Num(d["estimated_seconds"]) <= 0 {
-			d["estimated_seconds"] = math.Round((float64(countSpeechRunes(spoken))/5.0)*10) / 10
+			_, d["estimated_seconds"] = EstimateSpeech(spoken)
 		}
 	}
 	return drafts, nil
@@ -930,21 +1022,4 @@ func (p *Project) SaveDraftCandidates(raw string, count int) error {
 		d["id"] = fmt.Sprintf("c%d_%02d", stamp, i+1)
 	}
 	return Write(p.candidatesPath(), drafts)
-}
-
-func (p *Project) AddDrafts(raw string, count int) error {
-	drafts, err := ParseDraftsForMode(raw, count, p.Mode())
-	if err != nil {
-		return err
-	}
-	stamp := time.Now().UnixNano()
-	for i, d := range drafts {
-		d["id"] = fmt.Sprintf("s%d_%02d", stamp, i+1)
-	}
-	// Replace the untouched starter only; otherwise append without overwriting edits.
-	if len(p.Script) == 1 && (Str(p.Script[0]["t"]) == "请填写本条口播文案。" || Str(p.Script[0]["t"]) == "请填写本条画外音旁白文案。") {
-		p.Script = nil
-	}
-	p.Script = append(p.Script, drafts...)
-	return Write(filepath.Join(p.Ref.Root, "script.json"), p.Script)
 }

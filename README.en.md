@@ -4,9 +4,9 @@
 
 # Digital Human Workbench
 
-### A 15-second product video, made on your own computer in four steps
+### Make a short product video on your computer in four steps
 
-Talking-head, or voiceover over product scenes. Scripts, scene images, cloned voice, and video all use your own API keys. Keys stay in the system keychain. You can read the script, hear the voice, and review the picture before a video is generated.
+Choose a talking head or an off-screen narrator. The video model generates picture and sound together. Review the result and export the approved MP4.
 
 [简体中文](README.md) | English
 
@@ -40,40 +40,24 @@ If Windows SmartScreen warns about the installer, choose Run anyway. See [CHANGE
 
 ## Features
 
-| | |
-| --- | --- |
-| **Local desktop app** | macOS (Apple silicon / Intel) and Windows x64. The UI is native [MyGo](https://github.com/egoist/mygo). Generation calls provider HTTP APIs directly. |
-| **Light and dark modes** | Choose the sun or moon in the upper right. Workbench remembers your choice on this device. |
-| **Three providers, one key each** | Alibaba Model Studio, MiniMax, and Volcengine. Each key is stored in the macOS Keychain or Windows Credential Manager. Project files never contain a plaintext key. |
-| **Review each step** | Edit the script, check each scene, listen to the voice and review the video before export. |
-| **Resume after a restart** | The cloud task ID is saved as soon as it exists. After the app closes, a known task is only queried and downloaded. It is not created again. If a submit result is uncertain, the step stays locked so it cannot be billed twice. |
-| **Media preview** | The right pane preserves the proportions of your images and videos. Click a scene image to enlarge it and press Esc to return. Script timing assumes about five Chinese characters per second. |
-| **Finish one video, then export** | After the current video is approved, export an MP4 with local FFmpeg, or save the provider's original file. |
+The native desktop app supports macOS and Windows. Write scripts, import images and preview media on your computer. Generation uses your provider accounts. You can switch between light and dark themes and resume a project from its last step.
 
 ## Two formats
 
-Choose one when you create a project. The choice stays with that project.
-
-| | Talking-head | Voiceover product video |
+| | Talking head | Off-screen narration |
 | --- | --- | --- |
-| Picture | The host is on camera, camera locked, product beside them | 3–4 different scenes, sent together to one 15-second video model |
-| Assets | Front-facing photo, 10–20 seconds of reference audio, product image, and selling points | Product image, selling points, and a voice. Jewelry, makeup, or try-on shots can add one silent model reference |
-| Sound | A clone of the host's voice drives lip sync | By default the video model makes ambience and a very light bed, then FFmpeg mixes in a clear voiceover. The model can also speak the voiceover itself |
-| Transition | One scene | Match cut, rack focus, whip pan, push-through zoom, or occlusion wipe, chosen per shot and written into that shot's prompt |
-| Video model | Alibaba `wan2.2-s2v` for lip sync, or Wan 3.0 / MiniMax H3 / Seedance 2.0 | Wan 3.0, MiniMax H3, or Seedance 2.0. The lip-sync model `wan2.2-s2v` cannot be used here |
+| Materials | Host portrait or scene image, optional product photo | Product or storyboard images, optional photo of a silent model |
+| Picture | Natural performance, with optional direction | One product image or 3–4 storyboard frames in one video request |
+| Sound | The host speaks the script | The narrator speaks over ambient sound while people on screen stay silent |
 
-A person may wear or hold the product in silence. Prompts keep the lips closed and keep anyone in frame from speaking to the camera.
+Choose sound for each video. **Native speech** uses the script alone. For **reference audio**, upload a WAV or MP3, or synthesize a guide with a configured speech model and an existing or cloned voice. Listen and approve the guide before submission. The video model generates the final speech using the script and the guide’s voice, pace and pauses.
 
 ## Four steps
 
-Choose a format and name the project to start with one draft. Use **My projects** to search, switch or import. Add a video from the sidebar with an optional name and script. The editor restores the last project, video, step and selected frame when you reopen it.
-
-1. **Prepare assets.** Choose an existing voice or upload a reference recording. Add a presenter photo or product image for generated scenes. You can write and upload local scenes before setting up provider keys.
-2. **Write the script.** Write it yourself, or open **AI 帮我写** for 1–5 candidates from the product image and selling points. Apply one candidate to the current video. Voiceover mode also returns 3–4 shots: time, shot size, scene, action, sound, and a transition from shot 2 onward. Generate scene images, upload them or reuse them from a video in the same project. Select a numbered thumbnail to inspect the frame, enlarge it, approve it or undo approval.
-3. **Voice, then video.** Generate the cloned voice and listen to it first. Talking-head audio defaults to 2–15 seconds. Alibaba `wan2.2-s2v` allows up to 20 seconds. Submit the video after the duration and the picture are approved.
-4. **Export.** Choose a location and edit the suggested MP4 filename. The preview distinguishes the finished video from the provider original. With FFmpeg, a lip-sync video can be returned to the original voice, with silence padded at the end. Generative video keeps the model's own soundtrack by default. Voiceover mode mixes the clear narration with the attenuated ambience. You can also save the provider file as-is.
-
-Exports do not burn in subtitles. Lip sync needs a person to check it. Replacing the audio track does not repair a wrong mouth.
+1. **Materials**. Add photos and enter product details. Both formats use 9:16 portrait framing. You can supply scene images in step 3.
+2. **Script and sound**. Write the script or generate 1–5 candidates. Select a sound mode. For off-screen narration, describe the ambient sound.
+3. **Visuals and video**. Approve the host portrait or scene and request 1–3 takes. For narration, approve a product image or each storyboard frame. Allow at least two seconds per scene. Use the script estimate or measured reference duration, or choose a target duration. Confirm the cloud request.
+4. **Review and export**. Check the dialogue, timing, product details and ending. Approve the chosen take and export its original MP4. Selecting a different take requires another review.
 
 ## Quick start
 
@@ -86,30 +70,18 @@ go test ./...
 go tool mygo dev
 ```
 
-Open Account settings and paste the keys you need:
-
-| Name | Service |
-| --- | --- |
-| `DASHSCOPE_API_KEY` | Alibaba Model Studio: script, scene image, voice clone, Wan video |
-| `MINIMAX_API_KEY` | MiniMax: script, image, speech, H3 video |
-| `VOLCENGINE_API_KEY` | Volcengine: Ark chat / image / Seedance |
-
-After you save a key, the app lists the models that key can call. Pick one from the list, or type a new model or endpoint ID. Script, image, voice, and video can each use a different provider, and that mix can be the default for new projects.
-
-Review the task and provider in the confirmation dialog before submitting your materials.
+In Account settings, save the API key for each provider you use. Assign a provider and a model to each feature you need. Select image, speech and video models from the built-in lists. Script models support lookup or manual entry. All choices start blank and are shared across projects. With your own script and images, you only need to configure video generation.
 
 ## Models
 
-The default mix is Alibaba for script, image, and voice, plus **MiniMax H3 Lite**, 768P, 9:16.
+| Feature | Qwen | MiniMax |
+| --- | --- | --- |
+| Script | Qwen text or vision models. Product photos require vision support. | MiniMax text models |
+| Image | Qwen image models with product references | image-01 with portrait references |
+| Speech | Qwen Audio 3.1 and 3.0, each in Plus and Flash | Speech 2.8 HD and Turbo |
+| Video | Wan 3.0, HappyWan | MiniMax H3 series |
 
-| Capability | Alibaba Model Studio | MiniMax | Volcengine |
-| --- | --- | --- | --- |
-| Script | `qwen3.5-plus` / `qwen-vl-plus` / `qwen-plus`, including image-aware drafts | `MiniMax-M2.7` | `doubao-seed-1-6` and other Ark chat models |
-| Scene image | `qwen-image-3.0-pro` | `image-01` | `doubao-seedream-5-0-260128` |
-| Voice | `qwen-audio-3.1-tts-plus` | `speech-2.8-hd` | `seed-icl-2.0` |
-| Video | `wan2.2-s2v` lip sync, `wan3.0-video` | `MiniMax-H3-Lite` / `H3` / `Highspeed` / `Max` | `doubao-seedance-2-0-260128` |
-
-Alibaba and Volcengine image calls turn off intermediate watermarks, so a finished video does not stack two marks. `wan2.2-s2v` locks lip sync and the original voice to the scene image and the recording. It supports 480P / 720P, and follows the asset's aspect and duration. Wan 3.0, H3, and Seedance put the full spoken line into the prompt and match the recorded length. A real person in Seedance needs an authorized `asset://` portrait ID from the provider. If Volcengine speech and Ark use two different keys, choose Alibaba or MiniMax for the voice.
+Wan 3.0 supports up to 30 seconds of video and 15 seconds of reference audio. HappyWan supports up to 45 seconds and MiniMax H3 up to 15 seconds. Use a pay-as-you-go Qwen API key with the built-in domestic endpoints. [Qwen access guide](https://platform.qianwenai.com/docs/developer-guides/getting-started/regions)
 
 ## Interruptions, data, and export
 
@@ -117,9 +89,8 @@ Alibaba and Volcengine image calls turn off intermediate watermarks, so a finish
 - If a submit times out and it is unclear whether the provider created a task, the step is marked pending and cannot be submitted again. After you check the provider console, paste the original task ID back, or unlock the step yourself.
 - Pause stops local waiting only. The cloud task may keep running. Search Task history by project or video, filter by status, and open a result or resume from the affected step and frame.
 - Changing the script, scene, or model expires the downstream results that depend on it. The old files stay in the project folder.
-- Project data lives in `com.koubo.workbench`, separate from the window title. Before an upgrade, config and project metadata are copied into `backups/` there, keeping the latest 10 copies.
-
-FFmpeg is not bundled, and it is not downloaded at launch. Export looks at the path you chose, the system PATH, common Mac install locations, and the app cache. If FFmpeg is missing, you can download the pinned [ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) build (SHA-256 checked), pick a local binary, or save the provider file only.
+- Project data lives in com.koubo.workbench. The system keychain holds API keys. Shared model selections are stored in models.json.
+- FFmpeg supports motion reference checks and optional take scoring. Export copies the approved MP4 and verifies its contents.
 
 ## Build from source
 
@@ -153,8 +124,7 @@ The tag must be `v` plus the `version` in `mygo.json`. Otherwise the release wor
 ## APIs
 
 - [MiniMax video create](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) / [query](https://platform.minimax.cn/docs/api-reference/video-generation-v2-query) / [image](https://platform.minimax.cn/docs/api-reference/image-generation-generate) / [speech](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)
-- [Alibaba speech](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) / [voice clone](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) / [Wan video](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)
-- [Volcengine Ark](https://docs.volcengine.com/docs/ark) / [Doubao voice clone](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)
+- [Qwen speech](https://platform.qianwenai.com/docs/models/model-list-speech-synthesis) / [voice cloning](https://platform.qianwenai.com/docs/developer-guides/speech/voice-cloning) / [Wan 3.0](https://platform.qianwenai.com/docs/api-reference/video-generation/wan30-video/create-task) / [HappyWan](https://platform.qianwenai.com/docs/api-reference/video-generation/happywan-video/create-task)
 - [MyGo](https://github.com/egoist/mygo) / [native UI docs](https://mygo.run/zh/docs/ui)
 
 <div align="center">

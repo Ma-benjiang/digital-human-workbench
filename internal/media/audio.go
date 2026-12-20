@@ -2,10 +2,11 @@ package media
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/audio"
-	_ "github.com/egoist/mygo/audio/mp3"
 	"io"
 	"os"
+
+	"github.com/egoist/mygo/audio"
+	_ "github.com/egoist/mygo/audio/mp3"
 )
 
 // AudioSeconds measures decoded frames; no FFmpeg or estimated text length.

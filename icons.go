@@ -3,10 +3,13 @@ package main
 import "github.com/egoist/mygo/ui"
 
 func parseSVG(d string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` + d + `</svg>`))
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + d + `</svg>`))
 }
 
 var (
+	iconTimeline = parseSVG(`<path d="M3 5h18M8 3v4m8-4v4"/><rect x="3" y="10" width="8" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><path d="M3 19h18"/>`)
+	iconLoop     = parseSVG(`<path d="M4 10V8a3 3 0 0 1 3-3h12l-3-3m3 3-3 3M20 14v2a3 3 0 0 1-3 3H5l3 3m-3-3 3-3"/>`)
+	iconFocus    = parseSVG(`<path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m6 0h4a2 2 0 0 0 2-2v-4"/><circle cx="12" cy="12" r="4"/>`)
 	iconChevron  = parseSVG(`<path d="m6 9 6 6 6-6"/>`)
 	iconSearch   = parseSVG(`<circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/>`)
 	iconEdit     = parseSVG(`<path d="M4 20l4.7-1L20 7.7a2.2 2.2 0 0 0 0-3.1l-.6-.6a2.2 2.2 0 0 0-3.1 0L5 15.3 4 20Zm10-13 4 4"/>`)

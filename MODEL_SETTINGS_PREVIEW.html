@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>制作方式 · 数字人口播工作台交互原型</title>
+<style>
+:root {
+  color-scheme:light;
+  --canvas:#f5f5f9; --panel:#fff; --soft:#f3f3f8; --line:#dfdfe9; --edge:#88889b;
+  --ink:#1d1d2b; --muted:#595a70; --accent:#5441c8; --selected:#f2efff;
+  --button:#5c4bd6; --on-button:#fff; --good:#11634b; --good-bg:#e0f6ed;
+  --warning:#8a4504; --warning-bg:#fff2de;
+  font: 16px/1.55 Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+:root[data-mode=dark] {
+  color-scheme:dark;
+  --canvas:#111116; --panel:#1c1c24; --soft:#262631; --line:#373741; --edge:#818195;
+  --ink:#f5f4fa; --muted:#babace; --accent:#c1baff; --selected:#312d4b;
+  --button:#b6aeff; --on-button:#181635; --good:#8de1bc; --good-bg:#173b32;
+  --warning:#ffd39e; --warning-bg:#492d15;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--canvas); color:var(--ink) }
+header { background:var(--panel); border-bottom:1px solid var(--line) }
+.bar,main { width:min(1060px,92%); margin:auto }
+.bar,.row,.actions,.status { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.bar { padding:16px 0 }
+.bar img { width:37px; height:37px }
+.bar strong { font-size:1.06rem }
+.bar button,.push { margin-left:auto }
+main { padding:36px 0 52px }
+h1,h2,p,fieldset,figure { margin:0 }
+h1 { font-size:clamp(1.7rem,3vw,2.05rem); letter-spacing:-.02em; line-height:1.35 }
+h2,legend { font-size:1.08rem; font-weight:650 }
+small,.quiet,figcaption { font-size:.9rem; color:var(--muted) }
+button,select { font:inherit; color:inherit; border:1px solid var(--edge); border-radius:9px; background:var(--panel); padding:.55rem 1rem; cursor:pointer; max-width:100% }
+button { font-size:.94rem; font-weight:550 }
+button:hover,summary:hover { color:var(--accent); background:var(--soft) }
+button:focus-visible,summary:focus-visible,select:focus-visible,label:has(input:focus-visible) { outline:3px solid var(--accent); outline-offset:4px }
+button:disabled { cursor:default; color:var(--muted); background:var(--soft); border-color:var(--line) }
+.primary:enabled { background:var(--button); color:var(--on-button); border-color:transparent }
+.primary:enabled:hover { filter:brightness(1.08) }
+fieldset { padding:0; border:0; min-width:0 }
+legend { padding:0 0 13px }
+label,summary { cursor:pointer }
+input { accent-color:var(--button); width:1.1rem; height:1.1rem; margin:3px 0 0; flex-shrink:0 }
+.projects { display:flex; background:var(--soft); border:1px solid var(--line); padding:4px; gap:4px; border-radius:11px; flex-wrap:wrap }
+.projects button { flex:1 0 auto; background:transparent; color:var(--muted); border-color:transparent; padding:.48rem .86rem }
+.projects [aria-pressed=true] { background:var(--panel); color:var(--accent); box-shadow:0 1px 3px #08082b18; border-color:var(--line) }
+.heading { justify-content:space-between; margin-bottom:24px; gap:16px }
+.heading p { margin-top:5px }
+.layout { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(285px,1fr); gap:22px; align-items:start }
+section,aside { background:var(--panel); border:1px solid var(--line); border-radius:18px; min-width:0 }
+section { padding:27px; display:grid; gap:21px }
+.choice { display:flex; align-items:start; gap:13px; padding:17px; border:1px solid var(--edge); border-radius:12px; background:var(--panel) }
+.choice + .choice { margin-top:12px }
+.choice:has(input:checked) { background:var(--selected); border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
+.choice strong,.choice small { display:block }
+.choice small { margin-top:4px }
+.status { align-items:center; gap:6px }
+.status b { color:var(--good); background:var(--good-bg); padding:3px 10px; border-radius:6px; font-size:.84rem; font-weight:550 }
+.status[data-ready=false] b { color:var(--warning); background:var(--warning-bg) }
+.status button { font-size:.88rem; color:var(--accent); padding:6px 10px }
+summary { color:var(--muted); font-weight:550; padding:12px 0; font-size:.92rem; border-radius:6px }
+details { border-block:1px solid var(--line); padding-block:3px }
+details > label { display:flex; gap:12px; align-items:center; justify-content:space-between; margin:6px 0 15px; flex-wrap:wrap; font-size:.93rem }
+details > p { padding-bottom:12px }
+details select { flex:auto; min-width:0; max-width:100% }
+.actions { justify-content:flex-end; gap:10px }
+.actions .quiet { margin-right:auto }
+figure { padding:14px }
+figure img { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; object-position:center 37%; border-radius:11px }
+figcaption { margin:12px 3px 0 }
+.impact { padding:9px 19px 20px }
+.impact p { margin-top:9px; font-size:.94rem }
+.impact button { margin-top:14px }
+.scope { padding:15px 19px; border-top:1px solid var(--line); font-size:.89rem; color:var(--muted) }
+.notice { min-height:1.6em; color:var(--accent); margin:16px 0 0; font-weight:500 }
+.prototype { margin-top:13px; font-size:.88rem; color:var(--muted) }
+[hidden] { display:none!important }
+@media (max-width:800px) {
+  .layout { grid-template-columns:1fr }
+  main { padding-top:24px }
+  section { padding:20px; gap:16px }
+  .actions .quiet { flex-basis:100% }
+  .projects { width:100% }
+  .bar { gap:8px }
+  .bar strong { font-size:.95rem }
+  .bar button { padding:.48rem .65rem }
+  .bar img { width:32px; height:32px }
+  .layout section { display:contents }
+  .layout { grid-template-areas:'choices' 'connection' 'more' 'impact' 'actions'; background:var(--panel); padding:18px; border:1px solid var(--line); border-radius:16px; gap:16px }
+  fieldset { grid-area:choices }
+  .status { grid-area:connection }
+  details { grid-area:more }
+  aside { grid-area:impact }
+  figure { display:none }
+  .impact { padding-top:16px }
+  .actions { grid-area:actions }
+}
+@media (prefers-reduced-motion:no-preference) {
+  button,.choice { transition:background-color .11s ease,border-color .11s ease }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <img src="resources/icon.png" alt=""><strong>数字人口播工作台</strong>
+  <button id="theme" type="button">深色模式</button>
+</div></header>
+<main>
+  <div class="row heading">
+    <div><h1>制作方式</h1><p class="quiet" id="scope"></p></div>
+    <div class="projects" role="group" aria-label="切换示例项目">
+      <button id="presenter" aria-pressed="true">真人口播</button>
+      <button id="product" aria-pressed="false">商品旁白</button>
+    </div>
+  </div>
+  <div class="layout">
+    <section aria-label="项目设置">
+      <fieldset>
+        <legend id="goal"></legend>
+        <label class="choice"><input type="radio" name="route" value="guided"><span><strong id="title1"></strong><small id="desc1"></small></span></label>
+        <label class="choice"><input type="radio" name="route" value="generated"><span><strong id="title2"></strong><small id="desc2"></small></span></label>
+      </fieldset>
+      <div class="status" id="connection"><span id="provider"></span><b id="health"></b><button id="connect" class="push" hidden>模拟连接</button></div>
+      <details>
+        <summary>高级设置</summary>
+        <label>视频模型<select id="renderer" aria-label="视频模型"></select></label>
+        <p id="constraint" class="quiet"></p>
+      </details>
+      <div class="actions">
+        <span class="quiet">只应用于当前项目</span>
+        <button id="cancel">取消更改</button>
+        <button id="apply" class="primary">应用更改</button>
+      </div>
+    </section>
+    <aside aria-label="更改预览">
+      <figure><img id="picture" alt=""><figcaption id="caption"></figcaption></figure>
+      <div class="impact" aria-live="polite" aria-atomic="true">
+        <h2 id="impact-title"></h2>
+        <p id="impact"></p><p id="retained" class="quiet"></p>
+        <button id="undo" hidden>撤销上次更改</button>
+      </div>
+      <div class="scope" id="voice"></div>
+    </aside>
+  </div>
+  <p class="notice" role="status" id="notice"></p>
+  <p class="prototype">交互原型 · 示例项目和服务连接仅在本页模拟。刷新页面即可重置。</p>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const routes = {
+  s2v: { label: 'Wan 2.2 S2V', provider: '阿里百炼', description: '画幅跟随场景图，音频驱动口型。示例使用 720P。' },
+  fast: { label: 'MiniMax H3 Highspeed', provider: 'MiniMax', description: '以素材为参考生成视频。本示例使用 768P。' },
+  wan: { label: 'Wan 3.0', provider: '阿里百炼', description: '使用参考素材生成视频。本示例使用 720P。' },
+  local: { label: '本机剪辑', provider: '本机剪辑', description: '使用原始素材和已确认的配音，按停顿剪辑。' }
+};
+const projects = {
+  presenter: {
+    name:'春日香气 · 主播讲解', image:'talking-head.jpg', alt:'主播展示香水的场景参考',
+    goal:'希望主播怎样说话？',
+    choices:['按我的配音对口型','由模型演绎台词'],
+    explanations:['使用已确认的录音驱动口型，保留原声和停顿。','参考录音生成声音和动作。语速和停顿可能变化，请复核台词。'],
+    guided:'s2v', retained:'沿用台词、场景图和已确认的配音。',
+    through:'新视频需要重新生成并检查口型。已确认的版本仍可随时查看。',
+    current:'使用模型生成的声音。播放时请检查人声和口型是否一致。',
+    guidedVoice:'成片声音 · 已确认的配音', generatedVoice:'成片声音 · 模型生成的人声',
+    saved:'fast', draft:'fast', lastGenerated:'fast', previous:null
+  },
+  product: {
+    name:'春日香气 · 商品展示', image:'voiceover.jpg', alt:'香水瓶与花枝的场景参考',
+    goal:'希望画面怎样跟随旁白？',
+    choices:['跟着旁白剪辑','由模型生成整段视频'],
+    explanations:['在本机把已有素材剪成三镜，在停顿处切换。可单独换掉一镜。','使用多张参考图生成连续运动。转场和商品细节需要一起复核。'],
+    guided:'local', retained:'沿用商品图、分镜和已确认的旁白。',
+    through:'重新生成整段画面并检查商品细节。当前版本可随时查看。',
+    current:'整段画面由视频模型生成，再在本机加入已确认的旁白。',
+    generatedVoice:'成片声音 · 已确认的旁白与环境声', guidedVoice:'成片声音 · 已确认的旁白',
+    saved:'fast', draft:'fast', lastGenerated:'fast', previous:null
+  }
+};
+const connections = new Set(['MiniMax','本机剪辑']);
+let active = 'presenter';
+const project = () => projects[active];
+function show(message='') {
+  const p = project();
+  const guided = p.draft === p.guided;
+  const changed = p.draft !== p.saved;
+  const route = routes[p.draft];
+  const ready = connections.has(route.provider);
+  for (const name of Object.keys(projects)) el(name).setAttribute('aria-pressed', String(name === active));
+  el('scope').textContent = p.name + '　·　成片 9:16';
+  el('goal').textContent = p.goal;
+  el('title1').textContent = p.choices[0]; el('title2').textContent = p.choices[1];
+  el('desc1').textContent = p.explanations[0]; el('desc2').textContent = p.explanations[1];
+  document.querySelector('input[value=guided]').checked = guided;
+  document.querySelector('input[value=generated]').checked = !guided;
+  const available = guided ? [p.guided] : ['fast','wan'];
+  el('renderer').replaceChildren(...available.map(id => new Option(routes[id].label,id)));
+  el('renderer').value = p.draft;
+  el('renderer').closest('label').hidden = available.length === 1;
+  el('constraint').textContent = (available.length === 1 ? route.label + ' · ' : '') + route.description;
+  el('provider').textContent = route.provider;
+  el('health').textContent = !ready ? '需要连接' : p.draft === 'local' ? '已就绪' : '已连接';
+  el('connection').dataset.ready = String(ready);
+  el('connect').hidden = ready;
+  el('apply').disabled = !changed || !ready;
+  el('cancel').disabled = !changed;
+  el('undo').hidden = !p.previous || changed;
+  el('picture').src = 'resources/' + p.image;
+  el('picture').alt = p.alt;
+  el('caption').textContent = '场景参考图 · ' + p.name;
+  el('impact-title').textContent = changed ? '应用后会发生什么' : '当前制作方式';
+  let impact = guided ? (active === 'presenter' ? '下一次生成时将使用已确认的配音。请在审片时检查口型。' : '下一次预览时将按旁白停顿拼接素材，可随时调整切点。') : p.current;
+  if (changed) impact = p.draft === 'local' ? '在本机重建剪辑预览。可单独替换画面，原片继续保留。' : p.through;
+  el('impact').textContent = impact;
+  el('retained').textContent = changed ? p.retained : '已有的确认版本可随时查看。';
+  el('voice').textContent = guided ? p.guidedVoice : p.generatedVoice;
+  el('notice').textContent = message;
+}
+for (const name of Object.keys(projects)) {
+  el(name).onclick = () => {
+    active = name;
+    show(project().saved !== project().draft ? '已恢复这个项目的待应用选项。' : '');
+  };
+}
+for (const input of document.querySelectorAll('[name=route]')) input.onchange = () => {
+  const p = project();
+  if (input.value === 'guided') {
+    p.lastGenerated = p.draft;
+    p.draft = p.guided;
+  } else {
+    p.draft = p.lastGenerated;
+  }
+  show();
+};
+el('renderer').onchange = event => { project().draft = event.target.value; show(); };
+el('connect').onclick = () => {
+  const service = routes[project().draft].provider;
+  connections.add(service);
+  show(service + ' 已模拟连接，可以应用更改。');
+  el('apply').focus();
+};
+el('apply').onclick = () => {
+  const p = project();
+  p.previous = p.saved; p.saved = p.draft;
+  show('已更新示例项目。下次制作时使用新设置。'); el('undo').focus();
+};
+function returnToChoice() { document.querySelector('input[name=route]:checked').focus(); }
+el('cancel').onclick = () => {
+  const p = project();
+  p.draft = p.saved;
+  p.lastGenerated = p.saved === p.guided ? 'fast' : p.saved;
+  show('已取消本次更改。'); returnToChoice();
+};
+el('undo').onclick = () => {
+  const p = project(); p.draft = p.saved = p.previous; p.previous = null;
+  show('已恢复之前的制作方式。'); returnToChoice();
+};
+function theme(dark) {
+  document.documentElement.dataset.mode = dark ? 'dark' : 'light';
+  el('theme').textContent = dark ? '浅色模式' : '深色模式';
+}
+el('theme').onclick = () => theme(document.documentElement.dataset.mode !== 'dark');
+theme(matchMedia('(prefers-color-scheme: dark)').matches);
+show();
+</script>
+</body>
+</html>

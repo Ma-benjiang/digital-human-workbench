@@ -5,6 +5,45 @@ import (
 	"strings"
 )
 
+const (
+	qwenHost    = "https://cn-beijing.maas.qianwenaiapi.com"
+	QwenAPI     = qwenHost + "/api/v1"
+	QwenChatAPI = qwenHost + "/compatible-mode/v1"
+	MiniMaxAPI  = "https://api.minimax.cn"
+)
+
+// The chat-compatible /models endpoints can omit the entire media catalog.
+// Include only the model IDs served by the protocols this app implements.
+func MediaModels(vendor, stage string) []string {
+	switch vendor {
+	case "aliyun":
+		switch stage {
+		case "video":
+			return []string{"wan3.0-video", "wan3.0-video-prime", "happywan", "happywan-prime"}
+		case "image":
+			return []string{
+				"qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo",
+				"qwen-image-2.0-pro", "qwen-image-2.0-pro-2026-06-22", "qwen-image-2.0-pro-2026-04-22",
+				"qwen-image-2.0-pro-2026-03-03", "qwen-image-2.0", "qwen-image-2.0-2026-03-03",
+			}
+		case "voice":
+			return []string{
+				"qwen-audio-3.1-tts-plus", "qwen-audio-3.1-tts-flash", "qwen-audio-3.0-tts-plus", "qwen-audio-3.0-tts-flash",
+			}
+		}
+	case "minimax":
+		switch stage {
+		case "video":
+			return []string{"MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"}
+		case "image":
+			return []string{"image-01"}
+		case "voice":
+			return []string{"speech-2.8-hd", "speech-2.8-turbo"}
+		}
+	}
+	return nil
+}
+
 type ModelInfo struct {
 	ID       string `json:"id"`
 	Domain   string `json:"domain,omitempty"`
@@ -14,7 +53,7 @@ type ModelInfo struct {
 func ListModels(ctx context.Context, vendor, baseURL, key string) ([]ModelInfo, error) {
 	v := NormalizeVendor(vendor)
 	if v == "" {
-		return nil, invalid("仅支持阿里百炼、MiniMax、字节火山引擎")
+		return nil, unsupportedVendor()
 	}
 	if strings.TrimSpace(key) == "" {
 		return nil, invalid("请先配置供应商 API Key")
@@ -23,21 +62,16 @@ func ListModels(ctx context.Context, vendor, baseURL, key string) ([]ModelInfo, 
 	var path string
 	switch v {
 	case "aliyun":
-		if base == "" || base == "https://dashscope.aliyuncs.com" || base == "https://dashscope.aliyuncs.com/api/v1" {
-			base = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+		if base == "" || base == QwenAPI {
+			base = QwenChatAPI
 		}
 		path = "/models"
 	case "minimax":
 		if base == "" {
-			base = "https://api.minimax.cn"
+			base = MiniMaxAPI
 		}
 		c := New(v, M{"base_url": base}, key)
 		path = c.v1Path("/models")
-	case "volcengine":
-		if base == "" || base == "https://openspeech.bytedance.com" {
-			base = "https://ark.cn-beijing.volces.com/api/v3"
-		}
-		path = "/models"
 	}
 
 	c := New(v, M{"base_url": base}, key)
@@ -95,6 +129,9 @@ func stringList(v any) []string {
 }
 
 func ClassifyModel(vendor, id, domain string, responseModalities []string) string {
+	if NormalizeVendor(vendor) == "" {
+		return ""
+	}
 	dom := strings.ToLower(domain)
 	switch {
 	case strings.Contains(dom, "video"):
@@ -121,35 +158,37 @@ func ClassifyModel(vendor, id, domain string, responseModalities []string) strin
 		}
 	}
 
-	lower := strings.ToLower(id)
+	lower := strings.ToLower(strings.TrimSpace(id))
 	for _, skip := range []string{"paraformer", "sensevoice", "whisper", "embedding", "rerank", "ocr", "guard", "moderation", "-asr", "_asr", "fun-asr"} {
 		if strings.Contains(lower, skip) {
 			return ""
 		}
 	}
 
-	for _, kw := range []string{"seedance", "hailuo", "minimax-h3", "h3-", "t2v", "i2v", "s2v", "kf2v", "video", "vidu", "kling"} {
+	if vendor == "minimax" && strings.HasPrefix(lower, "h3-") {
+		return "video"
+	}
+	for _, kw := range []string{"hailuo", "minimax-h3", "t2v", "i2v", "s2v", "kf2v", "video", "vidu", "kling"} {
 		if strings.Contains(lower, kw) {
 			return "video"
 		}
 	}
-	if strings.Contains(lower, "wan") && !strings.Contains(lower, "wanx") && !strings.Contains(lower, "t2i") && !strings.Contains(lower, "image") {
-		return "video"
-	}
-
-	for _, kw := range []string{"image", "seedream", "wanx", "flux", "t2i", "i2i"} {
+	for _, kw := range []string{"image", "wanx", "flux", "t2i", "i2i"} {
 		if strings.Contains(lower, kw) {
 			return "image"
 		}
 	}
+	if strings.HasPrefix(lower, "wan") || IsHappyWan(vendor, lower) {
+		return "video"
+	}
 
-	for _, kw := range []string{"tts", "speech", "cosyvoice", "voice", "sambert", "seed-icl"} {
+	for _, kw := range []string{"tts", "speech", "cosyvoice", "voice", "sambert"} {
 		if strings.Contains(lower, kw) {
 			return "voice"
 		}
 	}
 
-	for _, kw := range []string{"qwen", "doubao", "minimax-m", "minimax-text", "abab", "deepseek", "glm", "kimi", "seed-1", "seed-2", "ep-"} {
+	for _, kw := range []string{"qwen", "minimax-m", "minimax-text", "minimax-vl", "abab", "deepseek", "glm", "kimi"} {
 		if strings.Contains(lower, kw) {
 			return "text"
 		}

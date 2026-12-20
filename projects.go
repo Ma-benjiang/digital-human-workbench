@@ -50,6 +50,9 @@ func (a *app) resumeStep() int {
 		}
 		if index, ok := studio.ImageStageIndex(stage); ok {
 			a.storyboardSlot = index
+			return 2
+		}
+		if stage == "audio" {
 			return 1
 		}
 		return 2
@@ -211,15 +214,15 @@ func (a *app) videoModal(c *ui.Context) {
 		ui.Column(c).Width(550).Gap(16).Children(func() {
 			sectionHeader(c, iconVideo, a.videoAction(), "沿用当前项目的素材和音色。")
 			ui.Field(c, "视频名称", func() {
-				ui.TextInput(c, &a.videoName).Placeholder(a.suggestVideoName()).AutoFocus().OnSubmit(a.addShot).FillWidth().Padding(11, 12).Border(1, inputEdge(c))
+				inputFace(c, ui.TextInput(c, &a.videoName).Placeholder(a.suggestVideoName()).AutoFocus().OnSubmit(a.addShot).FillWidth())
 			}).FillWidth()
 			ui.Field(c, "台词（可选）", func() {
-				ui.TextArea(c, &a.videoScript).Placeholder("粘贴台词，或创建后再写").FillWidth().Height(px(c, 95)).Padding(10, 12).Border(1, inputEdge(c))
+				inputFace(c, ui.TextArea(c, &a.videoScript).Placeholder("粘贴台词，或创建后再写").FillWidth().Height(px(c, 95)))
 			}).FillWidth()
 			a.creationFeedback(c)
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Button(c, "取消").OnClick(func() { a.newVideo = false })
 				ui.Spacer(c)
+				quietButton(c, nil, "取消", false, func() { a.newVideo = false })
 				iconButton(c, iconArrow, "创建并编辑", true, a.busy(), a.addShot)
 			})
 		})
@@ -235,7 +238,7 @@ func (a *app) creationFeedback(c *ui.Context) {
 func (a *app) projectBrowser(c *ui.Context) {
 	colors := palette(c)
 	ui.Scroll(c.Key("projects")).Grow(1).FillHeight().Padding(34, 36).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Role(ui.RoleMain).FillWidth().MaxWidth(980).Gap(22).Children(func() {
+		ui.Column(c).Role(ui.RoleMain).FillWidth().MaxWidth(980).Gap(spaceMD).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
 				ui.Text(c, "我的项目").Role(ui.RoleHeading).Level(1).FontSize(px(c, 28)).FontWeight(600).Grow(1)
 				softButton(c, iconFolder, "导入已有项目", a.busy(), a.importProject)
@@ -249,7 +252,7 @@ func (a *app) projectBrowser(c *ui.Context) {
 				}
 				matches++
 				active := a.project != nil && a.projectID == item.ref.ID
-				b := ui.ButtonBase(c.Key(item.ref.ID)).FillWidth().Label(item.ref.Name).Gap(16).Padding(16, 20).Radius(14).AlignItems(ui.Center).Disabled(a.working).OnClick(func() {
+				b := ui.ButtonBase(c.Key(item.ref.ID)).FillWidth().Label(item.ref.Name).Gap(spaceLG).Padding(spaceLG, 20).Radius(radiusPanel).AlignItems(ui.Center).Disabled(a.working).OnClick(func() {
 					if active {
 						a.switchTab("开始创作")
 					} else {
@@ -257,14 +260,17 @@ func (a *app) projectBrowser(c *ui.Context) {
 					}
 				})
 				if active {
-					b.Current(ui.CurrentItem).Border(1, colors.accentBorder)
+					b.Current(ui.CurrentItem)
+				}
+				if c.Preferences().HighContrast {
+					b.Border(1, colors.text)
 				}
 				controlFace(c, b, colors.card, colors.hover)
 				b.Children(func() {
 					if photo := item.image; photo != nil {
 						ui.Image(c, photo).Size(76, 64).Fit(ui.Cover).Radius(10).Role(ui.RoleNone)
 					} else {
-						ui.Box(c).Size(76, 64).Radius(10).Center().Background(colors.accentSoft).Children(func() { ui.Icon(c, iconFolder).FontSize(29).TextColor(colors.accent) })
+						ui.Box(c).Size(76, 64).Radius(radiusInset).Center().Background(colors.subCard).Children(func() { ui.Icon(c, iconFolder).FontSize(26).TextColor(textMuted(c)) })
 					}
 					ui.Column(c).Grow(1).MinWidth(0).Basis(0).Gap(7).Children(func() {
 						ui.Text(c, item.ref.Name).FontSize(px(c, 17)).FontWeight(600).MaxLines(2).Tooltip(item.ref.Name)
@@ -279,7 +285,7 @@ func (a *app) projectBrowser(c *ui.Context) {
 					if active {
 						statusPill(c, "继续编辑", "accent")
 					}
-					ui.Icon(c, iconArrow).FontSize(px(c, 18)).TextColor(colors.accent)
+					ui.Icon(c, iconArrow).FontSize(px(c, 18)).TextColor(textMuted(c))
 				})
 			}
 			if matches == 0 {

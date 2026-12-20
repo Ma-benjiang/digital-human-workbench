@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,9 +21,8 @@ func videoInput() Input {
 func TestMiniMaxWireAndPolling(t *testing.T) {
 	dir := t.TempDir()
 	in := videoInput()
-	in.Image = filepath.Join(dir, "image.png")
+	in.Image = "../../resources/talking-head.jpg"
 	in.Audio = filepath.Join(dir, "voice.wav")
-	_ = os.WriteFile(in.Image, []byte("photo"), 0600)
 	_ = os.WriteFile(in.Audio, []byte("voice"), 0600)
 	posts, gets := 0, 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +84,7 @@ func TestErrorsNeverRetryPosts(t *testing.T) {
 			}))
 			defer s.Close()
 			c := New("aliyun", M{"base_url": s.URL, "model": "qwen-plus"}, "key")
-			_, e := c.Submit(context.Background(), Input{Stage: "text", Provider: "aliyun", Count: 1, Config: M{"model": "qwen-plus"}, Shot: M{}})
+			_, e := c.Submit(context.Background(), Input{Stage: "text", Provider: "aliyun", Count: 1, Config: M{"model": "qwen-plus", "ratio": "9:16"}, Shot: M{}})
 			if e == nil || calls != 1 {
 				t.Fatalf("calls %d error %v", calls, e)
 			}
@@ -94,16 +94,65 @@ func TestErrorsNeverRetryPosts(t *testing.T) {
 		})
 	}
 }
-func TestMiniMaxRejectsInvalidCombination(t *testing.T) {
-	c := New("minimax", M{"base_url": "https://api.minimax.cn"}, "key")
-	in := videoInput()
-	for _, res := range []string{"720P", "1080P", "2K"} {
-		in.Config["resolution"] = res
-		if c.Validate(in) == nil {
-			t.Fatal("Lite accepted", res)
+func TestMiniMaxH3Resolutions(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  []string
+	}{
+		{"MiniMax-H3", []string{"768P", "2K"}},
+		{"MiniMax-H3-Max", []string{"480P", "768P"}},
+		{"MiniMax-H3-Lite", []string{"480P", "768P"}},
+		{"MiniMax-H3-Highspeed", []string{"480P", "768P"}},
+		{"MiniMax-H3-Max-Turbo", nil},
+		{" MiniMax-H3-Unknown ", nil},
+	} {
+		in := videoInput()
+		in.Image = "../../resources/talking-head.jpg"
+		in.Audio, in.NativeSpeech = "", true
+		in.Config["model"] = tc.model
+		got := Describe(in.Provider, in.Stage, tc.model)
+		if got.Ready != (tc.want != nil) || IsPerformanceModel(in.Provider, tc.model) != got.Ready || !slices.Equal(got.Resolutions, tc.want) {
+			t.Errorf("%s: got %+v, want %v", tc.model, got, tc.want)
+		}
+		c := New(in.Provider, in.Config, "test")
+		for _, res := range []string{"480P", "720P", "768P", "1080P", "2K", "4K", ""} {
+			in.Config["resolution"] = res
+			err := c.Validate(in)
+			if (err == nil) != slices.Contains(tc.want, res) || (err != nil && !Definitive(err)) {
+				t.Errorf("%s %q: unexpected validation result: %v", tc.model, res, err)
+			}
 		}
 	}
-	in.Config["resolution"] = "768P"
+}
+
+func TestHappyWanResolutions(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  []string
+	}{
+		{"happywan", []string{"480P", "720P", "1080P"}},
+		{"happywan-prime", []string{"480P", "720P", "1080P", "4K"}},
+	} {
+		in := videoInput()
+		in.Provider, in.Image = "aliyun", "../../resources/talking-head.jpg"
+		in.Audio, in.NativeSpeech = "", true
+		in.Config["model"], in.Config["base_url"] = tc.model, QwenAPI
+		if got := Describe(in.Provider, in.Stage, tc.model).Resolutions; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.model, got, tc.want)
+		}
+		c := New(in.Provider, in.Config, "test")
+		for _, res := range []string{"480P", "720P", "1080P", "2K", "4K"} {
+			in.Config["resolution"] = res
+			if err := c.Validate(in); (err == nil) != slices.Contains(tc.want, res) {
+				t.Errorf("%s %q: unexpected validation result: %v", tc.model, res, err)
+			}
+		}
+	}
+}
+
+func TestMiniMaxRejectsOverlongAudio(t *testing.T) {
+	in := videoInput()
+	c := New(in.Provider, in.Config, "test")
 	in.Seconds = 15.1
 	if c.Validate(in) == nil {
 		t.Fatal("accepted overlong audio")
@@ -137,48 +186,84 @@ func TestDownloadNoCredentialsAndPreservesExistingFile(t *testing.T) {
 		t.Fatal("overwrote original")
 	}
 }
-func TestVolcengineStreamingRetainsFinalChunk(t *testing.T) {
+func TestUnsupportedVendorsRejectedAndUnifiedKeys(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Api-Resource-Id") != "seed-icl-2.0" {
-			t.Error("resource")
-		}
-		if r.Header.Get("X-Api-Key") != "unified-volc-key" {
-			t.Error("unified key missing")
-		}
-		fmt.Fprint(w, "data: {\"code\":0,\"data\":\"YWJj\"}\n\ndata: {\"code\":20000000,\"data\":\"ZA==\"}\n\n")
+		t.Error("unsupported provider reached the network")
 	}))
 	defer s.Close()
-	c := New("volcengine", M{"base_url": s.URL}, "unified-volc-key")
-	r, e := c.Submit(context.Background(), Input{Provider: "volcengine", Stage: "audio", Config: M{"model": "seed-icl-2.0"}, VoiceID: "voice", Shot: M{"t": "你好"}})
-	if e != nil || string(r.Data) != "abcd" {
-		t.Fatalf("%q %v", r.Data, e)
+	if !slices.Equal(SupportedVendors, []string{"aliyun", "minimax"}) {
+		t.Fatalf("unexpected vendors: %v", SupportedVendors)
+	}
+	cfg := M{"base_url": s.URL, "model": "qwen-plus", "ratio": "9:16"}
+	ctx := context.Background()
+	if _, err := New("minimax", cfg, "test").Submit(ctx, Input{Provider: "aliyun", Stage: "text", Count: 1, Config: cfg}); !Definitive(err) {
+		t.Fatalf("mismatched provider reached submission: %v", err)
+	}
+	for _, bad := range []string{"", "wan", "mimo", "openai", "unknown"} {
+		if NormalizeVendor(bad) != "" || KeyName(bad) != "" || ClassifyModel(bad, "qwen-plus", "LLM", nil) != "" {
+			t.Fatalf("unsupported vendor %q was recognized", bad)
+		}
+		for _, stage := range []string{"text", "image", "audio", "enroll", "video"} {
+			if Describe(bad, stage, "x").Ready {
+				t.Fatalf("unsupported vendor %q enabled for %s", bad, stage)
+			}
+		}
+		c := New(bad, cfg, "test")
+		in := Input{Provider: bad, Stage: "text", Count: 1, Config: cfg}
+		if _, err := c.Submit(ctx, in); !Definitive(err) {
+			t.Fatalf("expected submission error for %q: %v", bad, err)
+		}
+		in.Provider = "aliyun"
+		if err := c.Validate(in); !Definitive(err) {
+			t.Fatalf("accepted unsupported client %q", bad)
+		}
+		for _, stage := range []string{"video", "image", "enroll"} {
+			if _, err := c.Poll(ctx, stage, "task"); !Definitive(err) {
+				t.Fatalf("expected polling error for %q %s: %v", bad, stage, err)
+			}
+		}
+		if _, err := ListModels(ctx, bad, s.URL, "test"); !Definitive(err) {
+			t.Fatalf("expected model list error for %q: %v", bad, err)
+		}
+		if _, err := ImageSize(Input{Provider: bad, Config: cfg}); !Definitive(err) {
+			t.Fatalf("accepted unsupported image vendor %q", bad)
+		}
+	}
+	if KeyName("aliyun") != "DASHSCOPE_API_KEY" || KeyName("minimax") != "MINIMAX_API_KEY" {
+		t.Fatal("provider key mismatch")
 	}
 }
-func TestUnsupportedVendorsRejectedAndUnifiedKeys(t *testing.T) {
-	for _, bad := range []string{"wan", "doubao", "seedance", "mimo", "openai", "unknown"} {
-		if NormalizeVendor(bad) != "" {
-			t.Fatalf("expected empty normalization for %s", bad)
-		}
-		if Describe(bad, "text", "x").Ready || Describe(bad, "audio", "x").Ready {
-			t.Fatalf("unsupported vendor %s marked ready", bad)
-		}
-		c := New(bad, M{"base_url": "https://example.com", "model": "x"}, "k")
-		if c.Validate(Input{Provider: bad, Stage: "text", Count: 1, Config: M{"model": "x"}}) == nil {
-			t.Fatalf("expected validation error for %s", bad)
-		}
-	}
-	for _, stage := range []string{"text", "image", "audio", "enroll", "video"} {
-		if KeyFor(stage, "aliyun") != "DASHSCOPE_API_KEY" {
-			t.Fatal("aliyun key mismatch")
-		}
-		if KeyFor(stage, "minimax") != "MINIMAX_API_KEY" {
-			t.Fatal("minimax key mismatch")
-		}
-		if KeyFor(stage, "volcengine") != "VOLCENGINE_API_KEY" {
-			t.Fatal("volcengine key mismatch")
-		}
+
+func TestSpeechProviderResponses(t *testing.T) {
+	for _, tc := range []struct {
+		vendor, model, path, response, extension, data, url string
+	}{
+		{"aliyun", "qwen-audio-3.1-tts-plus", "/services/audio/tts/SpeechSynthesizer", `{"output":{"audio":{"url":"https://example.org/voice.wav"}}}`, ".wav", "", "https://example.org/voice.wav"},
+		{"minimax", "speech-2.8-hd", "/v1/t2a_v2", `{"data":{"audio":"616263"}}`, ".mp3", "abc", ""},
+	} {
+		t.Run(tc.vendor, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body M
+				if r.Method != "POST" || r.URL.Path != tc.path || json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != tc.model {
+					t.Errorf("unexpected speech request: %s %s %+v", r.Method, r.URL.Path, body)
+				}
+				fmt.Fprint(w, tc.response)
+			}))
+			defer s.Close()
+			in := Input{Provider: tc.vendor, Stage: "audio", VoiceID: "voice", Shot: M{"t": "你好"}, Config: M{"base_url": s.URL, "model": tc.model}}
+			c := New(in.Provider, in.Config, "test")
+			result, err := c.Submit(context.Background(), in)
+			if err != nil || result.Status != "succeeded" || result.Extension != tc.extension || string(result.Data) != tc.data || result.URL != tc.url {
+				t.Fatalf("unexpected speech result: %+v, %v", result, err)
+			}
+			in.VoiceID = ""
+			if _, err := c.Submit(context.Background(), in); !Definitive(err) {
+				t.Fatalf("expected a missing voice ID error: %v", err)
+			}
+		})
 	}
 }
+
 func TestMiniMaxTextAndImage(t *testing.T) {
 	dir := t.TempDir()
 	avatar := filepath.Join(dir, "avatar.jpg")
@@ -192,14 +277,14 @@ func TestMiniMaxTextAndImage(t *testing.T) {
 		case "/v1/image_generation":
 			var body M
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if str(body["model"]) != "image-01" || str(body["aspect_ratio"]) != "9:16" {
+			if str(body["model"]) != "image-01" || str(body["aspect_ratio"]) != "16:9" || !strings.Contains(str(body["prompt"]), "16:9 横屏") {
 				t.Errorf("bad minimax image body: %v", body)
 			}
 			refs, _ := body["subject_reference"].([]any)
 			if len(refs) != 1 || obj(refs[0])["type"] != "character" {
 				t.Errorf("missing subject_reference: %v", body)
 			}
-			if str(body["prompt"]) == "b64" {
+			if strings.HasSuffix(str(body["prompt"]), "b64") {
 				fmt.Fprintf(w, `{"data":{"image_base64":[%q]}}`, b64)
 				return
 			}
@@ -211,63 +296,33 @@ func TestMiniMaxTextAndImage(t *testing.T) {
 	defer s.Close()
 
 	c := New("minimax", M{"base_url": s.URL, "model": "MiniMax-M2.7"}, "key")
-	tr, err := c.Submit(context.Background(), Input{Provider: "minimax", Stage: "text", Count: 1, Config: M{"model": "MiniMax-M2.7"}, Shot: M{"brief": "小熊"}})
+	tr, err := c.Submit(context.Background(), Input{Provider: "minimax", Stage: "text", Count: 1, Config: M{"model": "MiniMax-M2.7", "ratio": "9:16"}, Shot: M{"brief": "小熊"}})
 	if err != nil || tr.Text == "" {
 		t.Fatalf("%+v %v", tr, err)
 	}
 
 	c2 := New("minimax", M{"base_url": s.URL, "model": "image-01"}, "key")
-	ir, err := c2.Submit(context.Background(), Input{Provider: "minimax", Stage: "image", Avatar: avatar, Config: M{"model": "image-01", "aspect_ratio": "9:16"}, Shot: M{"prompt": "scene"}})
+	ir, err := c2.Submit(context.Background(), Input{Provider: "minimax", Stage: "image", Avatar: avatar, Config: M{"model": "image-01", "ratio": "16:9"}, Shot: M{"prompt": "scene"}})
 	if err != nil || ir.Status != "succeeded" || ir.URL != "https://cdn.example/img.png" {
 		t.Fatalf("%+v %v", ir, err)
 	}
 
-	ir2, err := c2.Submit(context.Background(), Input{Provider: "minimax", Stage: "image", Avatar: avatar, Config: M{"model": "image-01", "aspect_ratio": "9:16"}, Shot: M{"prompt": "b64"}})
+	ir2, err := c2.Submit(context.Background(), Input{Provider: "minimax", Stage: "image", Avatar: avatar, Config: M{"model": "image-01", "ratio": "16:9"}, Shot: M{"prompt": "b64"}})
 	if err != nil || string(ir2.Data) != "png-bytes" {
 		t.Fatalf("%+v %v", ir2, err)
 	}
 }
-func TestVolcengineSeedreamImage(t *testing.T) {
-	dir := t.TempDir()
-	avatar := filepath.Join(dir, "avatar.jpg")
-	prod := filepath.Join(dir, "prod.png")
-	_ = os.WriteFile(avatar, []byte("jpg"), 0600)
-	_ = os.WriteFile(prod, []byte("png"), 0600)
 
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/images/generations" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		var body M
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		imgs, _ := body["image"].([]any)
-		if len(imgs) != 2 || str(body["model"]) != "doubao-seedream-5-0-260128" {
-			t.Errorf("bad volcengine image body: %v", body)
-		}
-		if wm, ok := body["watermark"].(bool); !ok || wm {
-			t.Errorf("volcengine image must set watermark=false: %v", body)
-		}
-		fmt.Fprint(w, `{"data":[{"url":"https://cdn.example/seedream.png"}]}`)
-	}))
-	defer s.Close()
-
-	c := New("volcengine", M{"base_url": s.URL, "model": "doubao-seedream-5-0-260128"}, "key")
-	r, err := c.Submit(context.Background(), Input{Provider: "volcengine", Stage: "image", Avatar: avatar, Product: prod, Config: M{"model": "doubao-seedream-5-0-260128", "size": "1440x2560"}, Shot: M{"prompt": "scene"}})
-	if err != nil || r.Status != "succeeded" || r.URL != "https://cdn.example/seedream.png" {
-		t.Fatalf("%+v %v", r, err)
-	}
-}
-
-func TestListModelsThreeVendorsAndClassify(t *testing.T) {
+func TestListModelsAndClassify(t *testing.T) {
 	// 1. Aliyun OpenAI-compatible format
 	ali := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer ali-k" {
+		if r.URL.Path != "/compatible-mode/v1/models" || r.Header.Get("Authorization") != "Bearer ali-k" {
 			t.Errorf("bad aliyun request: %s %s", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		fmt.Fprint(w, `{"object":"list","data":[{"id":"qwen-plus"},{"id":"qwen-image-max"},{"id":"qwen3-tts-flash"},{"id":"wan2.6-i2v"},{"id":"text-embedding-v3"},{"id":"qwen-plus"}]}`)
 	}))
 	defer ali.Close()
-	models, err := ListModels(context.Background(), "aliyun", ali.URL, "ali-k")
+	models, err := ListModels(context.Background(), "aliyun", ali.URL+"/compatible-mode/v1", "ali-k")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,11 +344,11 @@ func TestListModelsThreeVendorsAndClassify(t *testing.T) {
 
 	// 2. Aliyun native /api/v1/models format
 	aliNative := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"code":null,"success":true,"output":{"models":[{"model_id":"wan3.0-video","inference_metadata":{"response_modality":["Video"]}}]}}`)
+		fmt.Fprint(w, `{"code":null,"success":true,"output":{"models":[{"model_id":"wan3.0-video","inference_metadata":{"response_modality":["Video"]}},{"model_id":"custom-a","domain":"ImageGeneration"},{"model_id":"custom-b","domain":"VideoGeneration"},{"model_id":"custom-c","domain":"LLM"}]}}`)
 	}))
 	defer aliNative.Close()
 	nm, err := ListModels(context.Background(), "aliyun", aliNative.URL, "ali-k")
-	if err != nil || len(nm) != 1 || nm[0].ID != "wan3.0-video" || nm[0].Category != "video" {
+	if err != nil || len(nm) != 4 || nm[0].ID != "wan3.0-video" || nm[0].Category != "video" || nm[1].Category != "image" || nm[2].Category != "video" || nm[3].Category != "text" {
 		t.Fatalf("native aliyun parse failed: %+v %v", nm, err)
 	}
 
@@ -310,31 +365,18 @@ func TestListModelsThreeVendorsAndClassify(t *testing.T) {
 		t.Fatalf("minimax list failed: %+v %v", mmModels, err)
 	}
 
-	// 4. Volcengine /models with domain metadata
-	volc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/models" {
-			t.Errorf("bad volcengine path: %s", r.URL.Path)
-		}
-		fmt.Fprint(w, `{"data":[{"id":"doubao-seedream-5-0","domain":"ImageGeneration"},{"id":"doubao-seedance-2-5","domain":"VideoGeneration"},{"id":"ep-123","domain":"LLM"}]}`)
-	}))
-	defer volc.Close()
-	vm, err := ListModels(context.Background(), "volcengine", volc.URL, "v-k")
-	if err != nil || len(vm) != 3 || vm[0].Category != "image" || vm[1].Category != "video" || vm[2].Category != "text" {
-		t.Fatalf("volcengine list failed: %+v %v", vm, err)
-	}
-
-	// 5. Newly queried MiniMax video model passes Validate
+	// 4. Discovery alone does not establish support for an unknown H3 suffix.
 	dir := t.TempDir()
 	in := videoInput()
 	in.Image = filepath.Join(dir, "i.png")
 	in.Audio = filepath.Join(dir, "a.wav")
 	_ = os.WriteFile(in.Image, []byte("x"), 0600)
 	_ = os.WriteFile(in.Audio, []byte("y"), 0600)
-	in.Config["model"] = "MiniMax-H3-New"
-	in.Config["resolution"] = "1080P"
+	in.Config["model"] = mmModels[1].ID
+	in.Config["resolution"] = "768P"
 	c := New("minimax", in.Config, "key")
-	if err := c.Validate(in); err != nil {
-		t.Fatalf("expected dynamic MiniMax model to pass Validate: %v", err)
+	if err := c.Validate(in); !Definitive(err) {
+		t.Fatalf("unexpected validation result for unrecognized H3 model: %v", err)
 	}
 }
 
@@ -367,7 +409,7 @@ func TestAdaptiveVideoDurationAndPrompts(t *testing.T) {
 	aliIn.Provider = "aliyun"
 	aliIn.Config["model"] = "wan3.0-video"
 	aliIn.Seconds = 8.48
-	aliBody := VideoBody(aliIn, "oss://img.png", "oss://aud.wav")
+	aliBody := VideoBodyMulti(aliIn, []string{"oss://img.png"}, "oss://aud.wav")
 	if number(obj(aliBody["parameters"])["duration"]) != 9 {
 		t.Fatalf("aliyun duration=%v want 9", obj(aliBody["parameters"])["duration"])
 	}
@@ -376,89 +418,6 @@ func TestAdaptiveVideoDurationAndPrompts(t *testing.T) {
 		t.Fatalf("aliyun prompt missing tags/script/conflict-guard: %s", aliPrompt)
 	}
 
-	// Fallback when shot only provides spoken_text / visual_action
-	structIn := videoInput()
-	structIn.Shot = M{"spoken_text": "结构化口播词测试。", "visual_action": "轻微点头微笑"}
-	structPrompt := videoPrompt(structIn, "minimax")
-	if !strings.Contains(structPrompt, "结构化口播词测试。") || !strings.Contains(structPrompt, "轻微点头微笑") {
-		t.Fatalf("videoPrompt did not read spoken_text/visual_action fallback: %s", structPrompt)
-	}
-}
-
-func TestAliyunWanS2VWireAndPolling(t *testing.T) {
-	dir := t.TempDir()
-	img := filepath.Join(dir, "scene.png")
-	aud := filepath.Join(dir, "voice.wav")
-	_ = os.WriteFile(img, []byte("png"), 0600)
-	_ = os.WriteFile(aud, []byte("wav"), 0600)
-
-	var submitPath string
-	var submitBody M
-	var s *httptest.Server
-	s = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/uploads":
-			fmt.Fprintf(w, `{"data":{"upload_dir":"tmp","upload_host":%q,"oss_access_key_id":"ak","signature":"sig","policy":"pol","x_oss_object_acl":"private","x_oss_forbid_overwrite":"true"}}`, s.URL+"/oss")
-		case r.URL.Path == "/oss":
-			w.WriteHeader(200)
-		case r.URL.Path == "/services/aigc/image2video/video-synthesis":
-			submitPath = r.URL.Path
-			_ = json.NewDecoder(r.Body).Decode(&submitBody)
-			fmt.Fprint(w, `{"output":{"task_id":"s2v-task-1"}}`)
-		case r.URL.Path == "/tasks/s2v-task-1":
-			fmt.Fprint(w, `{"output":{"task_status":"SUCCEEDED","results":{"video_url":"https://cdn.example/s2v.mp4"}}}`)
-		default:
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer s.Close()
-
-	in := Input{
-		Provider: "aliyun",
-		Stage:    "video",
-		Image:    img,
-		Audio:    aud,
-		Seconds:  8.48,
-		Config:   M{"model": "wan2.2-s2v", "ratio": "9:16", "resolution": "720P", "duration": 15, "base_url": s.URL},
-		Shot:     M{"t": "测试台词"},
-	}
-	c := New("aliyun", in.Config, "ali-key")
-	if err := c.Validate(in); err != nil {
-		t.Fatalf("validate failed: %v", err)
-	}
-	longOK := in
-	longOK.Seconds = 18.5
-	longOK.Config = M{"model": "wan2.2-s2v", "resolution": "480P", "base_url": s.URL}
-	if err := c.Validate(longOK); err != nil {
-		t.Fatalf("expected 18.5s without ratio to validate for wan2.2-s2v: %v", err)
-	}
-	tooLong := longOK
-	tooLong.Seconds = 20.5
-	if c.Validate(tooLong) == nil {
-		t.Fatal("expected wan2.2-s2v to reject 20.5s audio")
-	}
-	badRes := in
-	badRes.Config = M{"model": "wan2.2-s2v", "ratio": "9:16", "resolution": "1080P", "duration": 15, "base_url": s.URL}
-	if c.Validate(badRes) == nil {
-		t.Fatal("expected wan2.2-s2v to reject 1080P")
-	}
-
-	r, err := c.Submit(context.Background(), in)
-	if err != nil || r.TaskID != "s2v-task-1" || submitPath != "/services/aigc/image2video/video-synthesis" {
-		t.Fatalf("submit failed: %+v %v path=%s", r, err, submitPath)
-	}
-	inObj := obj(submitBody["input"])
-	if !strings.HasPrefix(str(inObj["image_url"]), "oss://") || !strings.HasPrefix(str(inObj["audio_url"]), "oss://") {
-		t.Fatalf("bad s2v input: %v", submitBody)
-	}
-	if str(obj(submitBody["parameters"])["style"]) != "speech" || str(obj(submitBody["parameters"])["resolution"]) != "720P" {
-		t.Fatalf("bad s2v parameters: %v", submitBody)
-	}
-
-	pollRes, err := c.Poll(context.Background(), "video", r.TaskID)
-	if err != nil || pollRes.Status != "succeeded" || pollRes.URL != "https://cdn.example/s2v.mp4" {
-		t.Fatalf("poll failed: %+v %v", pollRes, err)
-	}
 }
 
 func inspectScriptMessages(msgs []any) (hasSystem, hasImage bool) {
@@ -482,7 +441,7 @@ func inspectScriptMessages(msgs []any) (hasSystem, hasImage bool) {
 	return hasSystem, hasImage
 }
 
-func TestTextWithProductImageVisionAndFallback(t *testing.T) {
+func TestTextWithProductImageNeverDropsReference(t *testing.T) {
 	dir := t.TempDir()
 	prod := filepath.Join(dir, "doll.png")
 	_ = os.WriteFile(prod, []byte("png-data"), 0600)
@@ -497,12 +456,12 @@ func TestTextWithProductImageVisionAndFallback(t *testing.T) {
 	}))
 	defer s1.Close()
 	c1 := New("aliyun", M{"base_url": s1.URL, "model": "qwen-vl-max"}, "k")
-	_, err := c1.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen-vl-max"}, Shot: M{"brief": "玩偶"}})
+	_, err := c1.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen-vl-max", "ratio": "9:16"}, Shot: M{"brief": "玩偶"}})
 	if err != nil || !gotSystem || !gotMultimodal {
 		t.Fatalf("expected system+multimodal call for qwen-vl-max: err=%v sys=%v multimodal=%v", err, gotSystem, gotMultimodal)
 	}
 
-	// 2. Vision model rejecting multimodal falls back cleanly to plain text
+	// 2. Explicit rejection must not cause a new, ungrounded text-only request.
 	calls := 0
 	s2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -518,9 +477,9 @@ func TestTextWithProductImageVisionAndFallback(t *testing.T) {
 	}))
 	defer s2.Close()
 	c2 := New("aliyun", M{"base_url": s2.URL, "model": "qwen-vl-plus"}, "k")
-	res, err := c2.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen-vl-plus"}, Shot: M{"brief": "玩偶"}})
-	if err != nil || calls != 2 || res.Text == "" {
-		t.Fatalf("expected fallback on 400: calls=%d err=%v text=%q", calls, err, res.Text)
+	res, err := c2.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen-vl-plus", "ratio": "9:16"}, Shot: M{"brief": "玩偶"}})
+	if !Definitive(err) || !strings.Contains(err.Error(), "商品图") || calls != 1 || res.Text != "" {
+		t.Fatalf("unexpected fallback on 400: calls=%d err=%v text=%q", calls, err, res.Text)
 	}
 
 	// 3. Qwen 3.5+ and Qwen 4 models inspect product image by default
@@ -533,7 +492,7 @@ func TestTextWithProductImageVisionAndFallback(t *testing.T) {
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"title\":\"ok\",\"t\":\"ok\"}]"}}]}`)
 		}))
 		cl := New("aliyun", M{"base_url": srv.URL, "model": model}, "k")
-		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": model}, Shot: M{"brief": "玩偶"}})
+		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": model, "ratio": "9:16"}, Shot: M{"brief": "玩偶"}})
 		srv.Close()
 		if err != nil || !seenSys || !seenImage {
 			t.Fatalf("model %s expected system+vision input: err=%v sys=%v seenImage=%v", model, err, seenSys, seenImage)
@@ -549,7 +508,7 @@ func TestTextWithProductImageVisionAndFallback(t *testing.T) {
 			fmt.Fprint(w, `{"error":{"message":"must not retry"}}`)
 		}))
 		cl := New("aliyun", M{"base_url": srv.URL, "model": "qwen4-35b-a3b"}, "k")
-		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen4-35b-a3b"}, Shot: M{"brief": "玩偶"}})
+		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen4-35b-a3b", "ratio": "9:16"}, Shot: M{"brief": "玩偶"}})
 		srv.Close()
 		if err == nil || attempts != 1 {
 			t.Fatalf("HTTP %d triggered retry: attempts=%d err=%v", code, attempts, err)
@@ -559,7 +518,8 @@ func TestTextWithProductImageVisionAndFallback(t *testing.T) {
 
 func TestScriptPromptQualityRules(t *testing.T) {
 	in := Input{
-		Count: 3,
+		Count:  3,
+		Config: M{"ratio": "9:16"},
 		Shot: M{
 			"brief":           "树脂男娃玩偶",
 			"hook_type":       "细节观察",
@@ -573,7 +533,7 @@ func TestScriptPromptQualityRules(t *testing.T) {
 	}
 	sysPlain := str(plainMsgs[0]["content"])
 	for _, kw := range []string{
-		"60–72", "5.0 字/秒", "hook_type", "hook", "body", "cta",
+		"不加快语速", "5.0 字/秒", "hook_type", "hook", "body", "cta",
 		"spoken_text", "visual_action", "estimated_seconds",
 		"痛点直击", "人群点名", "日常场景", "细节观察", "反常识避坑", "结果前置",
 		"左右方位", "抓握", "开头去重", "不是……而是……", "破折号", "大家好",
@@ -587,7 +547,7 @@ func TestScriptPromptQualityRules(t *testing.T) {
 		t.Fatalf("user prompt missing hook_type/style_reference injection: %s", userPlain)
 	}
 
-	autoIn := Input{Count: 1, Shot: M{"brief": "洁颜油", "hook_type": HookTypeAuto}}
+	autoIn := Input{Count: 1, Config: M{"ratio": "9:16"}, Shot: M{"brief": "洁颜油", "hook_type": HookTypeAuto}}
 	autoUser := str(BuildScriptMessages(autoIn, "")[1]["content"])
 	if strings.Contains(autoUser, "开场钩子偏好") {
 		t.Fatalf("HookTypeAuto should not force hook preference: %s", autoUser)
@@ -637,7 +597,7 @@ func TestAliyunThinkingToggleAndImageNoWatermark(t *testing.T) {
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"title\":\"ok\",\"spoken_text\":\"ok\"}]"}}]}`)
 		}))
 		cl := New("aliyun", M{"base_url": srv.URL, "model": tc.model}, "k")
-		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": tc.model}, Shot: M{"brief": "洁颜油"}})
+		_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Config: M{"model": tc.model, "ratio": "9:16"}, Shot: M{"brief": "洁颜油"}})
 		srv.Close()
 		if err != nil {
 			t.Fatalf("%s error: %v", tc.model, err)
@@ -647,9 +607,8 @@ func TestAliyunThinkingToggleAndImageNoWatermark(t *testing.T) {
 		}
 	}
 
-	// 2. When 400 rejects enable_thinking, retry once without enable_thinking while keeping image_url
+	// 2. A rejected request must not be resubmitted with different parameters.
 	attempts := 0
-	secondHadImage := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts++
 		var body M
@@ -659,14 +618,13 @@ func TestAliyunThinkingToggleAndImageNoWatermark(t *testing.T) {
 			fmt.Fprint(w, `{"error":{"message":"unknown parameter enable_thinking"}}`)
 			return
 		}
-		_, secondHadImage = inspectScriptMessages(body["messages"].([]any))
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"[{\"title\":\"ok\",\"spoken_text\":\"ok\"}]"}}]}`)
+		t.Error("request missing the configured option")
 	}))
 	cl := New("aliyun", M{"base_url": srv.URL, "model": "qwen4-35b-a3b"}, "k")
-	_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen4-35b-a3b"}, Shot: M{"brief": "洁颜油"}})
+	_, err := cl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "text", Count: 1, Product: prod, Config: M{"model": "qwen4-35b-a3b", "ratio": "9:16"}, Shot: M{"brief": "洁颜油"}})
 	srv.Close()
-	if err != nil || attempts != 2 || !secondHadImage {
-		t.Fatalf("expected 1 retry without enable_thinking keeping image: err=%v attempts=%d img=%v", err, attempts, secondHadImage)
+	if !Definitive(err) || attempts != 1 {
+		t.Fatalf("expected one rejection: err=%v attempts=%d", err, attempts)
 	}
 
 	// 3. aliyunImage sends watermark=false
@@ -677,11 +635,11 @@ func TestAliyunThinkingToggleAndImageNoWatermark(t *testing.T) {
 		if !ok || wm {
 			t.Errorf("aliyunImage must set watermark=false: %v", body["parameters"])
 		}
-		fmt.Fprint(w, `{"output":{"task_id":"img-1"}}`)
+		fmt.Fprint(w, `{"output":{"choices":[{"message":{"content":[{"image":"https://example.org/img.png"}]}}]}}`)
 	}))
 	defer imgSrv.Close()
 	imgCl := New("aliyun", M{"base_url": imgSrv.URL, "model": "qwen-image-3.0-pro"}, "k")
-	if _, err := imgCl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "image", Avatar: avatar, Product: prod, Config: M{"model": "qwen-image-3.0-pro", "size": "720*1280"}, Shot: M{"prompt": "scene"}}); err != nil {
+	if _, err := imgCl.Submit(context.Background(), Input{Provider: "aliyun", Stage: "image", Avatar: avatar, Product: prod, Config: M{"model": "qwen-image-3.0-pro", "ratio": "9:16"}, Shot: M{"prompt": "scene"}}); err != nil {
 		t.Fatalf("aliyunImage failed: %v", err)
 	}
 }
@@ -698,13 +656,14 @@ func TestNextHookTypeAndCrossRunDedup(t *testing.T) {
 		t.Fatalf("NextHookType(all+1)=%q want 人群点名", got)
 	}
 
-	sys := ScriptSystemPrompt(true)
+	sys := ScriptSystemPrompt(true, 0)
 	if !strings.Contains(sys, "严禁编造或猜测品牌名") {
 		t.Fatalf("system prompt missing brand-guessing ban: %s", sys)
 	}
 
 	msgs := BuildScriptMessages(Input{
-		Count: 1,
+		Count:  1,
+		Config: M{"ratio": "9:16"},
 		Shot: M{
 			"brief":             "绿色瓶身洁颜油",
 			"hook_type":         HookTypeAuto,
@@ -738,7 +697,7 @@ func TestTextNetworkErrorIsDefinitiveWithDiagnosticAndPreservesMediaLock(t *test
 		Provider: "aliyun",
 		Stage:    "text",
 		Count:    2,
-		Config:   M{"model": "qwen-max", "base_url": closedURL},
+		Config:   M{"model": "qwen-max", "base_url": closedURL, "ratio": "9:16"},
 		Shot:     M{"brief": "洁颜油"},
 	})
 	if txtErr == nil {
@@ -760,7 +719,7 @@ func TestTextNetworkErrorIsDefinitiveWithDiagnosticAndPreservesMediaLock(t *test
 		Provider: "aliyun",
 		Stage:    "image",
 		Avatar:   avatar,
-		Config:   M{"model": "qwen-image-3.0-pro", "base_url": closedURL, "size": "720*1280"},
+		Config:   M{"model": "qwen-image-3.0-pro", "base_url": closedURL, "ratio": "9:16"},
 		Shot:     M{"prompt": "scene"},
 	})
 	if imgErr == nil {
@@ -797,60 +756,53 @@ func TestVoiceoverBrollPromptsValidationAndPayloads(t *testing.T) {
 
 	// 1. Validate enforces product (optional avatar) for image, and strict 3-4 images + no S2V for video.
 	cl := New("minimax", M{"model": "MiniMax-H3-Lite", "base_url": "https://api.minimax.cn"}, "k")
-	mmImgCfg := M{"model": "image-01", "base_url": "https://api.minimax.cn", "aspect_ratio": "9:16"}
+	mmImgCfg := M{"model": "image-01", "base_url": "https://api.minimax.cn", "ratio": "9:16"}
 	mmVidCfg := M{"model": "MiniMax-H3-Lite", "base_url": "https://api.minimax.cn", "duration": 15, "ratio": "9:16", "resolution": "768P"}
 	if err := cl.Validate(Input{Provider: "minimax", Stage: "image", Mode: ModeVoiceoverBroll, Config: mmImgCfg}); err == nil || !strings.Contains(err.Error(), "商品") {
 		t.Fatalf("expected missing product error for voiceover_broll image, got %v", err)
 	}
-	if err := cl.Validate(Input{Provider: "minimax", Stage: "image", Mode: ModeVoiceoverBroll, Config: mmImgCfg, Product: prod}); err != nil {
-		t.Fatalf("product-only voiceover_broll image should not require avatar: %v", err)
+	if err := cl.Validate(Input{Provider: "minimax", Stage: "image", Mode: ModeVoiceoverBroll, Config: mmImgCfg, Product: prod}); err == nil || !strings.Contains(err.Error(), "上传实拍") {
+		t.Fatalf("MiniMax cannot accept a product reference: %v", err)
 	}
 	for _, badCount := range [][]string{nil, {img1}, {img1, img2}} {
 		if err := cl.Validate(Input{Provider: "minimax", Stage: "video", Mode: ModeVoiceoverBroll, Config: mmVidCfg, Seconds: 12, Images: badCount, Image: img1, Audio: aud}); err == nil {
 			t.Fatalf("expected strict 3-4 image error for len=%d", len(badCount))
 		}
 	}
-	if err := cl.Validate(Input{Provider: "minimax", Stage: "video", Mode: ModeVoiceoverBroll, Config: mmVidCfg, Seconds: 12, Images: []string{img1, img2, img3}, Audio: aud}); err != nil {
-		t.Fatalf("3-image minimax voiceover_broll video should validate: %v", err)
-	}
-	if err := cl.Validate(Input{Provider: "minimax", Stage: "video", Mode: ModeVoiceoverBroll, Config: mmVidCfg, Seconds: 12, Images: []string{img1, img2, img3, img4}, Audio: aud}); err != nil {
-		t.Fatalf("4-image minimax voiceover_broll video should validate: %v", err)
+	for _, images := range [][]string{{img1, img2, img3}, {img1, img2, img3, img4}} {
+		in := Input{Provider: "minimax", Stage: "video", Mode: ModeVoiceoverBroll, Config: mmVidCfg, Seconds: 12, Images: images, Audio: aud}
+		if cl.Validate(in) == nil {
+			t.Fatal("accepted missing storyboard")
+		}
+		in.Shot = M{"t": "看一下杯身。", "storyboard": []M{{}, {}, {}, {}}[:len(images)]}
+		if err := cl.Validate(in); err != nil {
+			t.Fatalf("%d-shot storyboard rejected: %v", len(images), err)
+		}
 	}
 
-	s2vCl := New("aliyun", M{"model": "wan2.2-s2v", "base_url": "https://dashscope.aliyuncs.com/api/v1"}, "k")
-	if err := s2vCl.Validate(Input{Provider: "aliyun", Stage: "video", Mode: ModeVoiceoverBroll, Seconds: 12, Images: []string{img1, img2, img3}, Audio: aud, Config: M{"model": "wan2.2-s2v", "base_url": "https://dashscope.aliyuncs.com/api/v1", "duration": 15, "ratio": "9:16", "resolution": "720P"}}); err == nil {
+	s2vCl := New("aliyun", M{"model": "wan2.2-s2v", "base_url": QwenAPI}, "k")
+	if err := s2vCl.Validate(Input{Provider: "aliyun", Stage: "video", Mode: ModeVoiceoverBroll, Seconds: 12, Images: []string{img1, img2, img3}, Audio: aud, Config: M{"model": "wan2.2-s2v", "base_url": QwenAPI, "duration": 15, "ratio": "9:16", "resolution": "720P"}}); err == nil {
 		t.Fatal("expected wan2.2-s2v to be rejected in voiceover_broll")
 	}
 
-	volcCl := New("volcengine", M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3"}, "k")
-	if err := volcCl.Validate(Input{Provider: "volcengine", Stage: "video", Mode: ModeVoiceoverBroll, Seconds: 12, Images: []string{img1, img2, img3}, Audio: aud, Config: M{"model": "doubao-seedance-2-0-260128", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "duration": 15, "ratio": "9:16", "resolution": "720P"}, Shot: M{}}); err != nil {
-		t.Fatalf("volcengine voiceover_broll should not require seedance_asset: %v", err)
-	}
-
-	// 2. VoiceoverScriptSystemPrompt enforces closed-lips rule, 3-4 distinct scenes, and 5 transition presets (zero hard cuts).
+	// 2. Three default shots with clean cuts; authored effects remain optional.
 	for _, hasModel := range []bool{false, true} {
 		sys := VoiceoverScriptSystemPrompt(true, hasModel)
 		if strings.Contains(sys, "硬切转场") {
 			t.Fatalf("voiceover system prompt must not contain 硬切转场: %s", sys)
 		}
-		for _, want := range append([]string{"3–4", "闭", "storyboard", "sound_design"}, StoryboardTransitions...) {
+		for _, want := range append([]string{"3–4", "默认 3 镜", "闭", "storyboard", "sound_design"}, StoryboardTransitions...) {
 			if !strings.Contains(sys, want) {
 				t.Errorf("VoiceoverScriptSystemPrompt(hasModel=%v) missing %q", hasModel, want)
 			}
 		}
 	}
 
-	// 3. ScaleTimecodesForDuration adapts storyboard timecodes proportionally without distortion.
-	raw := "0-3s 镜1\n3-8s 镜2\n8-12s 镜3\n12-15s 镜4"
-	if got := ScaleTimecodesForDuration(raw, 15); got != raw {
-		t.Fatalf("15s scaling altered ranges: %q", got)
-	}
-	scaled10 := ScaleTimecodesForDuration(raw, 10)
-	if !strings.HasPrefix(scaled10, "0-2s") || !strings.Contains(scaled10, "-10s") {
-		t.Fatalf("unexpected 10s scaled timecodes: %q", scaled10)
+	if cuts := scaleCuts([]int{3, 8, 12, 15}, 10); !slices.Equal(cuts, []int{0, 2, 5, 8, 10}) {
+		t.Fatalf("unexpected 10s cut points: %v", cuts)
 	}
 
-	// 4. VideoBodyMulti payloads across MiniMax, Aliyun Wan 3.0, and Volcengine Seedance 2.0.
+	// 4. VideoBodyMulti payloads across MiniMax and Aliyun Wan 3.0.
 	shot := M{
 		"t":            "这款珍珠耳环戴上去显脸小又提气色，日常通勤戴一整天也不会觉得坠耳朵。",
 		"sound_design": "柔和清晨室内环境声搭配一点轻柔木吉他纯音乐",
@@ -863,70 +815,71 @@ func TestVoiceoverBrollPromptsValidationAndPayloads(t *testing.T) {
 	}
 	imgData := []string{"d1", "d2", "d3", "d4"}
 
-	// MiniMax ambient_bgm_mix: 4 reference_images, zero reference_audio, <Picture 1..4>, zero 硬切转场.
-	mmMix := VideoBodyMulti(Input{
-		Provider:  "minimax",
-		Mode:      ModeVoiceoverBroll,
-		AudioMode: VoiceoverAudioMix,
-		Seconds:   12,
-		Config:    M{"model": "MiniMax-H3-Lite", "duration": 15, "ratio": "9:16", "resolution": "768P"},
-		Shot:      shot,
+	// MiniMax native narration: 4 reference_images, zero reference_audio, <Picture 1..4>, zero 硬切转场.
+	mmNative := VideoBodyMulti(Input{
+		Provider:     "minimax",
+		Mode:         ModeVoiceoverBroll,
+		NativeSpeech: true,
+		Seconds:      12,
+		Config:       M{"model": "MiniMax-H3-Lite", "duration": 15, "ratio": "9:16", "resolution": "768P"},
+		Shot:         shot,
 	}, imgData, "audio-data")
-	mmItems := mmMix["content"].([]M)
+	mmItems := mmNative["content"].([]M)
 	if len(mmItems) != 5 {
-		t.Fatalf("expected 1 text + 4 reference_image items in ambient_bgm_mix, got %d", len(mmItems))
+		t.Fatalf("expected 1 text + 4 reference_image items in native narration, got %d", len(mmItems))
 	}
 	mmPrompt := str(mmItems[0]["text"])
-	for _, want := range []string{"<Picture 1>", "<Picture 2>", "<Picture 3>", "<Picture 4>", "绝对不要出现任何人声说话", "柔和清晨室内环境声"} {
+	for _, want := range []string{"<Picture 1>", "<Picture 2>", "<Picture 3>", "<Picture 4>", "这款珍珠耳环戴上去显脸小", "柔和清晨室内环境声"} {
 		if !strings.Contains(mmPrompt, want) {
-			t.Errorf("minimax mix prompt missing %q: %s", want, mmPrompt)
+			t.Errorf("minimax native prompt missing %q: %s", want, mmPrompt)
 		}
 	}
 	if strings.Contains(mmPrompt, "硬切转场") || strings.Contains(mmPrompt, "<Audio 1>") {
-		t.Fatalf("minimax mix prompt leaked forbidden cut or audio tag: %s", mmPrompt)
+		t.Fatalf("minimax native prompt leaked forbidden cut or audio tag: %s", mmPrompt)
 	}
 
-	// Aliyun Wan 3.0 ambient_bgm_mix: @图片1..4 and 00:xx timecodes, media contains only reference_images.
-	aliMix := VideoBodyMulti(Input{
-		Provider:  "aliyun",
-		Mode:      ModeVoiceoverBroll,
-		AudioMode: VoiceoverAudioMix,
-		Seconds:   12,
-		Config:    M{"model": "wan3.0-video", "duration": 15, "ratio": "9:16", "resolution": "720P"},
-		Shot:      shot,
+	// Aliyun Wan 3.0 native narration: @图片1..4 and 00:xx timecodes, media contains only reference_images.
+	aliNative := VideoBodyMulti(Input{
+		Provider:     "aliyun",
+		Mode:         ModeVoiceoverBroll,
+		NativeSpeech: true,
+		Seconds:      12,
+		Config:       M{"model": "wan3.0-video", "duration": 15, "ratio": "9:16", "resolution": "720P"},
+		Shot:         shot,
 	}, imgData, "https://example.com/vo.wav")
-	aliInput := obj(aliMix["input"])
+	aliInput := obj(aliNative["input"])
 	aliMedia := aliInput["media"].([]M)
 	if len(aliMedia) != 4 {
-		t.Fatalf("expected 4 reference_image items for aliyun mix, got %d", len(aliMedia))
+		t.Fatalf("expected 4 reference_image items for aliyun native, got %d", len(aliMedia))
 	}
 	aliPrompt := str(aliInput["prompt"])
 	for _, want := range []string{"@图片1", "@图片2", "@图片3", "@图片4", "[0:00-"} {
 		if !strings.Contains(aliPrompt, want) {
-			t.Errorf("aliyun mix prompt missing %q: %s", want, aliPrompt)
+			t.Errorf("aliyun native prompt missing %q: %s", want, aliPrompt)
 		}
 	}
 
-	// Volcengine native_voiceover: includes reference_audio and off-screen voiceover directive.
-	volcNative := VideoBodyMulti(Input{
-		Provider:  "volcengine",
-		Mode:      ModeVoiceoverBroll,
-		AudioMode: VoiceoverAudioNative,
-		Seconds:   12,
-		Config:    M{"model": "doubao-seedance-2-0-260128", "duration": 15, "ratio": "9:16", "resolution": "720P"},
-		Shot:      shot,
+	// MiniMax reference voiceover: includes reference_audio and off-screen voiceover directive.
+	shot["storyboard"] = shot["storyboard"].([]M)[:3]
+	mmReference := VideoBodyMulti(Input{
+		Provider:     "minimax",
+		Mode:         ModeVoiceoverBroll,
+		NativeSpeech: false,
+		Seconds:      12,
+		Config:       mmVidCfg,
+		Shot:         shot,
 	}, imgData[:3], "aud-uri")
-	volcItems := volcNative["content"].([]M)
-	if len(volcItems) != 5 { // 1 text + 3 images + 1 audio
-		t.Fatalf("expected 5 content items for volcengine native voiceover, got %d", len(volcItems))
+	referenceItems := mmReference["content"].([]M)
+	if len(referenceItems) != 5 { // 1 text + 3 images + 1 audio
+		t.Fatalf("expected 5 content items for MiniMax reference voiceover, got %d", len(referenceItems))
 	}
-	if volcItems[4]["role"] != "reference_audio" {
-		t.Fatalf("expected trailing reference_audio item, got %+v", volcItems[4])
+	if referenceItems[4]["role"] != "reference_audio" || obj(referenceItems[4]["audio_url"])["url"] != "aud-uri" {
+		t.Fatalf("expected trailing reference_audio item, got %+v", referenceItems[4])
 	}
-	volcPrompt := str(volcItems[0]["text"])
-	for _, want := range []string{"@图片1", "@图片2", "@图片3", "@音频1", "off-screen voiceover", "嘴唇保持完全闭合"} {
-		if !strings.Contains(volcPrompt, want) {
-			t.Errorf("volcengine native prompt missing %q: %s", want, volcPrompt)
+	referencePrompt := str(referenceItems[0]["text"])
+	for _, want := range []string{"<Picture 1>", "<Picture 2>", "<Picture 3>", "<Audio 1>", "off-screen voiceover", "静默闭口"} {
+		if !strings.Contains(referencePrompt, want) {
+			t.Errorf("MiniMax reference prompt missing %q: %s", want, referencePrompt)
 		}
 	}
 }

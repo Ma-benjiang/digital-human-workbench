@@ -50,7 +50,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	ref, e := s.Create("口播测试项目")
+	ref, e := s.CreateProject("口播测试项目", providers.ModeTalkingHead)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -58,7 +58,10 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	defer a.cancel()
 	tt := ui.NewTester(a.view, 1440, 960)
 
-	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象与声音", "商品图片与卖点", "参考样稿（可选）", "避免带大片文字的电商列表截图", "新建项目", "项目操作", "新增口播", "视频操作", "还需要：", "上传主播正面照"} {
+	if tt.HasText("参考音频") || tt.HasText("拍摄选项") {
+		t.Fatal("per-video options shown in materials")
+	}
+	for _, text := range []string{"数字人口播工作台", "口播测试项目", "产物预览", "主播形象", "商品图片与卖点", "参考样稿（可选）", "避免带大片文字的电商列表截图", "新建项目", "项目操作", "新增口播", "视频操作", "还需要：", "上传主播正面照"} {
 		if !tt.HasText(text) {
 			t.Errorf("step1 missing %q", text)
 		}
@@ -77,7 +80,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 		tt.Key(0, ui.KeyEscape)
 	}
 
-	if e = tt.Click("写文案与选场景"); e != nil {
+	if e = tt.Click("台词与声音"); e != nil {
 		t.Fatal(e)
 	}
 	if tt.HasText("生成候选文案") {
@@ -86,7 +89,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if err := tt.Click("AI 帮我写"); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"生成候选文案", "口播台词", "画面描述", "自动轮换（推荐）", "建议 60–72 字"} {
+	for _, text := range []string{"选择文案模型", "口播台词", "原生生成", "参考音频", "自动轮换（推荐）", "建议 48–56 字"} {
 		if !tt.HasText(text) {
 			t.Errorf("step2 missing %q", text)
 		}
@@ -102,6 +105,9 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	}
 	const script = "一瓶清淡的木质香，放进随身包里刚刚好。"
 	tt.Type(script)
+	if !tt.HasText("17 字 · 预计 4.3 秒") {
+		t.Fatal("speech estimate should exclude punctuation and allow for breathing")
+	}
 	tt.Key(ui.Cmd, ui.KeyS)
 	saved, err := s.Load(ref.ID)
 	if err != nil || a.dirty || saved.Script[0]["t"] != script {
@@ -128,11 +134,11 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	}
 
 	// Verify candidate pool UI appears cleanly with per-item selection actions
-	if err := p.SaveDraftCandidates(`[{"hook_type":"细节观察","title":"候选测试","t":"你看这个细节，摆在桌上很有意思。","scene":"桌面场景","visual_action":"自然点头"}]`, 1); err != nil {
+	if err := p.SaveDraftCandidates(`[{"hook_type":"细节观察","title":"候选测试","spoken_text":"你看这个细节，摆在桌上很有意思。","scene":"桌面场景","visual_action":"自然点头"}]`, 1); err != nil {
 		t.Fatal(err)
 	}
 	a.refresh()
-	if e = tt.Click("写文案与选场景"); e != nil {
+	if e = tt.Click("台词与声音"); e != nil {
 		t.Fatal(e)
 	}
 	for _, text := range []string{"AI 候选文案", "用到当前这条", "加入视频列表"} {
@@ -144,13 +150,16 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	_ = s.ClearCandidates(ref.ID)
 	a.refresh()
 
-	if e = tt.Click("配音与做视频"); e != nil {
+	if a.previewStage != "image" {
+		t.Fatal("unexpected audio preview in native mode")
+	}
+	if e = tt.Click("画面与视频"); e != nil {
 		t.Fatal(e)
 	}
-	if a.previewStage != "audio" {
-		t.Fatal("production step should open the voice preview")
+	if a.previewStage != "image" {
+		t.Fatal("production step should open the scene preview")
 	}
-	for _, text := range []string{"本人配音", "准备音色", "完善画面", "数字人视频", "更换模型"} {
+	for _, text := range []string{"画面描述", "出镜场景", "选择视频模型", "上传本地场景图"} {
 		if !tt.HasText(text) {
 			t.Errorf("step3 missing %q", text)
 		}
@@ -160,13 +169,13 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	}
 	saveShot(t, tt, "step3")
 
-	if e = tt.Click("导出成品"); e != nil {
+	if e = tt.Click("审片与导出"); e != nil {
 		t.Fatal(e)
 	}
-	if a.previewStage != "export" {
+	if a.previewStage != "video" {
 		t.Fatal("export step should open the finished video preview")
 	}
-	for _, text := range []string{"导出成品 MP4", "视频合成组件（FFmpeg）", "导出音轨策略"} {
+	for _, text := range []string{"导出成品 MP4", "前往制作视频"} {
 		if !tt.HasText(text) {
 			t.Errorf("step4 missing %q", text)
 		}
@@ -179,40 +188,7 @@ func TestNativeWorkbenchNavigationAndEditing(t *testing.T) {
 	if e = tt.Click("账号设置"); e != nil {
 		t.Fatal(e)
 	}
-	for _, text := range []string{"服务商 API Key", "阿里百炼", "MiniMax", "字节火山引擎", "阿里百炼 + MiniMax", "高级设置"} {
-		if !tt.HasText(text) {
-			t.Errorf("settings missing %q", text)
-		}
-	}
-	if tt.HasText("小米 MiMo") || tt.HasText("OpenAI") {
-		t.Fatal("removed vendors still rendered in settings")
-	}
 	saveShot(t, tt, "settings")
-
-	if e = tt.Click("文案模型"); e != nil {
-		t.Fatal(e)
-	}
-	if !tt.HasText("qwen-max") {
-		t.Fatal("model combobox popup did not open")
-	}
-	saveShot(t, tt, "settings-popup")
-
-	if e = tt.Click("qwen-max"); e != nil {
-		t.Fatal(e)
-	}
-	if studio.Str(studio.Obj(studio.Obj(a.config["texts"])["aliyun"])["model"]) != "qwen-max" {
-		t.Fatalf("model combobox choice did not apply: %v", a.config["texts"])
-	}
-
-	if e = tt.Click("仅阿里百炼"); e != nil {
-		t.Fatal(e)
-	}
-	if studio.Str(a.config["video_provider"]) != "aliyun" ||
-		studio.Str(studio.Obj(studio.Obj(a.config["videos"])["aliyun"])["model"]) != "wan2.2-s2v" ||
-		studio.Str(a.config["resolution"]) != "720P" {
-		t.Fatalf("aliyun bundle preset did not apply: %v", a.config)
-	}
-
 	if e = tt.Click("任务记录"); e != nil {
 		t.Fatal(e)
 	}
@@ -230,7 +206,7 @@ func TestAppearancePreservesDraftAndPersistsAcrossLaunches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := s.Create("外观切换")
+	ref, err := s.CreateProject("外观切换", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +224,7 @@ func TestAppearancePreservesDraftAndPersistsAcrossLaunches(t *testing.T) {
 		}
 	}
 	assertChoice("深色模式")
-	for _, label := range []string{"写文案与选场景", "台词内容"} {
+	for _, label := range []string{"台词与声音", "台词内容"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -280,13 +256,13 @@ func TestLargeTextAndHighContrastStillUsable(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Create("对比度测试"); e != nil {
+	if _, e = s.CreateProject("对比度测试", providers.ModeTalkingHead); e != nil {
 		t.Fatal(e)
 	}
 	a := newApp(s, t.TempDir())
 	defer a.cancel()
 	tt := ui.NewTesterWith(a.view, 1120, 720, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: true, TextScale: 1.4}})
-	for _, text := range []string{"数字人口播工作台", "准备素材", "写文案与选场景", "还需要：", "上传主播正面照"} {
+	for _, text := range []string{"数字人口播工作台", "准备素材", "台词与声音", "还需要：", "上传主播正面照"} {
 		if !tt.HasText(text) {
 			t.Errorf("scaled window missing %q", text)
 		}
@@ -294,18 +270,18 @@ func TestLargeTextAndHighContrastStillUsable(t *testing.T) {
 	saveShot(t, tt, "step1-1120-contrast")
 	tt.SetPreferences(ui.Preferences{HighContrast: true, TextScale: 2, ReduceMotion: true})
 	tt.UseScreenReader()
-	if err := tt.Click("配音与做视频"); err != nil {
+	if err := tt.Click("画面与视频"); err != nil {
 		t.Fatal(err)
 	}
-	step, ok := tt.AccessByRole(ui.RoleButton, "配音与做视频")
+	step, ok := tt.AccessByRole(ui.RoleButton, "画面与视频")
 	if !ok || step.Current != ui.CurrentStep || step.Offscreen || !step.Focusable {
 		t.Fatalf("inaccessible step at double size: %+v", step)
 	}
 	action, found := tt.AccessByRole(ui.RoleButton, "填写台词")
-	if !found || action.Disabled || action.Offscreen || !action.Focusable || !strings.Contains(action.Description, "配音") {
+	if !found || action.Disabled || action.Offscreen || !action.Focusable || !strings.Contains(action.Description, "台词") {
 		t.Fatalf("missing script should explain the prerequisite and offer an accessible action: %+v", action)
 	}
-	if !tt.HasText("预览并确认全部画面") || tt.HasText("生成本人配音") {
+	if !tt.HasText("上传本地场景图") || tt.HasText("生成演绎样片") {
 		t.Fatal("production should explain missing images and withhold generation for an empty draft")
 	}
 	a.message = "画面已确认"
@@ -351,21 +327,20 @@ func TestDefaultSettingsAndWelcomeWithoutProject(t *testing.T) {
 	if e = tt.Click("账号设置"); e != nil {
 		t.Fatal(e)
 	}
-	if !tt.HasText("账号设置") || !tt.HasText("阿里百炼") {
+	if !tt.HasText("功能模型") || !tt.HasText("千问") || !tt.HasText("MiniMax") {
 		t.Fatal("settings unavailable before first project")
 	}
-	scrollToClick(t, tt, "仅 MiniMax")
-	if err := tt.Click("保存默认配置"); err != nil {
-		t.Fatal(err)
-	}
-	if a.dirty {
-		t.Fatal("saved settings are still marked unsaved")
-	}
+	cfg := a.setupConfig()
+	cfg["voice_provider"] = "minimax"
+	_, voice := setupStage(cfg, "voice")
+	voice["model"] = "speech-2.8-hd"
+	tt.Frame()
+	scrollToClick(t, tt, "保存模型配置")
 	reopened, err := studio.New(s.Dir, testVault{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := reopened.Create("首次创作")
+	ref, err := reopened.CreateProject("首次创作", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +355,7 @@ func TestTaskHistoryReturnsToOriginalShotAndStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := s.CreateWithMode("旅行茶杯", providers.ModeVoiceoverBroll)
+	ref, err := s.CreateProject("旅行茶杯", providers.ModeVoiceoverBroll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,10 +372,10 @@ func TestTaskHistoryReturnsToOriginalShotAndStage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if a.shotID != "s02" || a.step != 1 || a.storyboardSlot != 2 || a.previewStage != "image_3" || *a.taskIDPtr("image_3") != "" {
+	if a.shotID != "s02" || a.step != 2 || a.storyboardSlot != 2 || a.previewStage != "image_3" || *a.taskIDPtr("image_3") != "" {
 		t.Fatalf("wrong recovery target: %s, step %d, slot %d, preview %s", a.shotID, a.step, a.storyboardSlot, a.previewStage)
 	}
-	if action, ok := tt.AccessByRole(ui.RoleButton, "上传商品图以生成画面"); !ok || action.Offscreen {
+	if action, ok := tt.AccessByRole(ui.RoleButton, "选择生图模型"); !ok || action.Offscreen {
 		t.Fatal("the selected storyboard action is outside the viewport")
 	}
 	saveShot(t, tt, "task-target")
@@ -451,7 +426,7 @@ func TestProjectCreationAndStoryboardRecovery(t *testing.T) {
 	if err := a.project.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ImportScene(first, "s01", "resources/icon.png"); err != nil {
+	if err := s.ImportSceneSlot(first, "s01", 0, "resources/icon.png"); err != nil {
 		t.Fatal(err)
 	}
 	s.Jobs = []studio.Job{
@@ -460,6 +435,7 @@ func TestProjectCreationAndStoryboardRecovery(t *testing.T) {
 	}
 	a.refresh()
 	click("切换项目")
+	saveShot(t, tt, "projects")
 	click("搜索项目")
 	tt.Type("春日")
 	if tt.HasText("旅行茶杯") {
@@ -467,6 +443,7 @@ func TestProjectCreationAndStoryboardRecovery(t *testing.T) {
 	}
 	click("春日香气")
 	click("任务记录")
+	saveShot(t, tt, "history-rows")
 	if tt.HasText("继续未完成任务") || !tt.HasText("已处理") {
 		t.Fatal("history offered resubmission for a recovered or pending result")
 	}
@@ -482,7 +459,7 @@ func TestProjectCreationAndStoryboardRecovery(t *testing.T) {
 	restored := newApp(s, t.TempDir())
 	defer restored.cancel()
 	defer restored.stopPreview()
-	if restored.projectID != other || restored.shotID != a.shotID || restored.step != 1 || restored.storyboardSlot != 2 || restored.previewStage != "image_3" {
+	if restored.projectID != other || restored.shotID != a.shotID || restored.step != 2 || restored.storyboardSlot != 2 || restored.previewStage != "image_3" {
 		t.Fatal("lost the recovery position on restart")
 	}
 }
@@ -492,11 +469,11 @@ func TestReviewAndExportAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := s.Create("审核与导出")
+	ref, err := s.CreateProject("审核与导出", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ImportScene(ref.ID, "s01", "resources/icon.png"); err != nil {
+	if err = s.ImportSceneSlot(ref.ID, "s01", 0, "resources/icon.png"); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp(s, t.TempDir())
@@ -512,46 +489,47 @@ func TestReviewAndExportAvailability(t *testing.T) {
 	if err = tt.Click("满意，确认通过"); err != nil || !a.imageStepReady() {
 		t.Fatalf("could not approve a local image without a provider key: %v", err)
 	}
-	if err = tt.Click("导出成品"); err != nil {
+	if err = tt.Click("审片与导出"); err != nil {
 		t.Fatal(err)
 	}
-	checkExport := func(mp4, raw bool) {
+	checkExport := func(enabled bool) {
 		t.Helper()
 		tt.Frame()
-		for label, enabled := range map[string]bool{"导出当前视频 (MP4)": mp4, "直接保存模型原片": raw} {
-			button, found := tt.AccessByRole(ui.RoleButton, label)
-			if !found || button.Disabled == enabled {
-				t.Fatalf("%s enabled = %t, want %t", label, found && !button.Disabled, enabled)
-			}
+		button, found := tt.AccessByRole(ui.RoleButton, "导出当前视频 (MP4)")
+		if found != enabled || found && button.Disabled || tt.HasText("交付版") || tt.HasText("导出音轨策略") {
+			t.Fatalf("export: found=%v disabled=%v want=%v", found, button.Disabled, enabled)
 		}
 	}
-	checkExport(false, false)
+	checkExport(false)
 	p := a.project
-	for _, stage := range []string{"audio", "video"} {
-		path := filepath.Join(t.TempDir(), stage)
-		if err = os.WriteFile(path, []byte(stage), 0600); err != nil {
-			t.Fatal(err)
-		}
-		p.Put("s01", stage, studio.M{"path": path, "sha256": studio.Hash(path), "seconds": 12, "status": "ready", "fingerprint": p.Fingerprint(p.Script[0], stage), "review": studio.M{"accepted": true}})
+	path := filepath.Join(t.TempDir(), "video.mp4")
+	if err = os.WriteFile(path, []byte("video"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	p.Put("s01", "video", studio.M{"path": path, "sha256": studio.Hash(path), "status": "ready", "fingerprint": p.Fingerprint(p.Script[0], "video")})
 	if err = p.Save(); err != nil {
 		t.Fatal(err)
 	}
 	a.refresh()
-	checkExport(false, true)
-	a.ffStatus.Available = true
-	checkExport(true, true)
+	checkExport(false)
+	if err = s.Review(ref.ID, "s01", "video", true); err != nil {
+		t.Fatal(err)
+	}
+	a.ffStatus.Available = false
+	a.refresh()
+	checkExport(true)
+	saveShot(t, tt, "review-ready")
 	if err = s.Review(ref.ID, "s01", "video", false); err != nil {
 		t.Fatal(err)
 	}
 	a.refresh()
-	checkExport(false, false)
+	checkExport(false)
 	if err = tt.Click("新增口播"); err != nil {
 		t.Fatal(err)
 	}
 	saveShot(t, tt, "add-video")
 	tt.Key(0, ui.KeyEscape)
-	if a.newVideo || len(a.project.Script) != 1 || a.step != 3 || a.previewStage != "export" {
+	if a.newVideo || len(a.project.Script) != 1 || a.step != 3 || a.previewStage != "video" {
 		t.Fatal("cancel should leave the original video in export")
 	}
 	if err := tt.Click("新增口播"); err != nil {
@@ -569,7 +547,7 @@ func TestReviewAndExportAvailability(t *testing.T) {
 		t.Fatal("new video did not retain its name and script")
 	}
 	if a.shotID == "s01" || !tt.HasText("口播台词") || a.previewStage != "image" || a.previewPath != "" {
-		t.Fatal("adding a video from export should open the new script and its empty scene preview")
+		t.Fatal("adding a video from export should open the new script and its empty voice preview")
 	}
 	if !tt.Focused("台词内容") {
 		t.Fatal("draft editor should receive focus")
@@ -589,7 +567,7 @@ func TestRecoverWhileEditingWithKeyboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := s.Create("恢复任务")
+	ref, err := s.CreateProject("恢复任务", providers.ModeTalkingHead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +594,7 @@ func TestRecoverWhileEditingWithKeyboard(t *testing.T) {
 		}
 		t.Fatalf("could not tab to %q", label)
 	}
-	moveTo("配音与做视频")
+	moveTo("画面与视频")
 	tt.Key(0, ui.KeyEnter)
 	moveTo("原任务 ID")
 	tt.Type("existing-video-id")
@@ -640,7 +618,14 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	if err := s.SaveKey(providers.KeyName("aliyun"), "local-test"); err != nil {
 		t.Fatal(err)
 	}
-	ref, e := s.Create("候选状态测试")
+	cfg := studio.DefaultConfig()
+	cfg["text_provider"] = "aliyun"
+	_, params := setupStage(cfg, "text")
+	params["model"] = "qwen-plus"
+	if err := s.SaveModels(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ref, e := s.CreateProject("候选状态测试", providers.ModeTalkingHead)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -660,7 +645,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	defer a.cancel()
 	tt := ui.NewTester(a.view, 1440, 960)
 
-	if e = tt.Click("写文案与选场景"); e != nil {
+	if e = tt.Click("台词与声音"); e != nil {
 		t.Fatal(e)
 	}
 	if !tt.HasText("生成候选文案未完成：网络请求未完成（连接被拒绝）") {
@@ -694,8 +679,8 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	// Completing a text job populates candidates message and clears inline error on Step 2.
 	p, _ = s.Load(ref.ID)
 	if err := p.SaveDraftCandidates(`[
-		{"hook_type":"日常场景","title":"A","t":"睡前卸妆最怕糊眼睛，试试这款水感洁颜油。"},
-		{"hook_type":"细节观察","title":"B","t":"你看这个浅绿色细长瓶身，用起来干净清爽。"}
+		{"hook_type":"日常场景","title":"A","spoken_text":"睡前卸妆最怕糊眼睛，试试这款水感洁颜油。"},
+		{"hook_type":"细节观察","title":"B","spoken_text":"你看这个浅绿色细长瓶身，用起来干净清爽。"}
 	]`, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -716,7 +701,7 @@ func TestStep2TextFeedbackAndJobMessageSync(t *testing.T) {
 	if a.textError != "" {
 		t.Fatalf("expected textError cleared on completion, got %q", a.textError)
 	}
-	if e = tt.Click("写文案与选场景"); e != nil {
+	if e = tt.Click("台词与声音"); e != nil {
 		t.Fatal(e)
 	}
 	if tt.HasText("生成候选文案未完成") {
@@ -732,7 +717,7 @@ func TestCloseGuardNeverTrapsUser(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Create("退出保护测试"); e != nil {
+	if _, e = s.CreateProject("退出保护测试", providers.ModeTalkingHead); e != nil {
 		t.Fatal(e)
 	}
 	a := newApp(s, t.TempDir())
@@ -821,7 +806,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Create("口播对比项目"); e != nil {
+	if _, e = s.CreateProject("口播对比项目", providers.ModeTalkingHead); e != nil {
 		t.Fatal(e)
 	}
 	a := newApp(s, t.TempDir())
@@ -847,7 +832,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	}
 
 	// 2. Create voiceover_broll project and walk steps 1..4.
-	ref, e := s.CreateWithMode("珍珠耳环旁白带货", providers.ModeVoiceoverBroll)
+	ref, e := s.CreateProject("珍珠耳环旁白带货", providers.ModeVoiceoverBroll)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -856,7 +841,7 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	for _, want := range []string{"不出镜旁白", "商品图片与卖点", "旁白音色", "模特参考照（可选）", "下一步：写旁白与配分镜"} {
+	for _, want := range []string{"不出镜旁白", "商品图片与卖点", "模特参考照（可选）", "下一步：台词与声音"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step1 missing %q", want)
 		}
@@ -866,10 +851,16 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	}
 	saveShot(t, tt, "broll-step1")
 
-	if e = tt.Click("写旁白与配分镜"); e != nil {
+	if e = tt.Click("台词与声音"); e != nil {
 		t.Fatal(e)
 	}
-	for _, want := range []string{"旁白台词", "为 3–4 个镜头准备不同画面", "生成缺少的分镜图", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "用商品原图"} {
+	if !tt.HasText("旁白台词") || !tt.HasText("原生生成") || tt.HasText("上传参考音频") || tt.HasText("生成缺少的分镜图") {
+		t.Fatal("voice review must precede the storyboard")
+	}
+	if e = tt.Click("分镜与视频"); e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"为 3–4 个镜头准备不同画面", "多分镜", "镜 1（0-3s）", "镜 4（12-15s）", "删除此镜", "用商品原图"} {
 		if !tt.HasText(want) {
 			t.Errorf("broll step2 missing %q", want)
 		}
@@ -910,47 +901,26 @@ func TestVoiceoverBrollWorkbenchUI(t *testing.T) {
 	tt.Frame()
 	saveShot(t, tt, "broll-step2")
 
-	// Step 3: voiceover + multi-scene video + S2V incompatibility warning.
-	if e = tt.Click("配音与做视频"); e != nil {
-		t.Fatal(e)
+	if !tt.HasText("旁白带货视频") || !tt.HasText("分镜图已通过 0 / 4 张") {
+		t.Fatal("missing storyboard progress")
 	}
-	for _, want := range []string{"画外音旁白", "填写台词", "旁白带货视频", "分镜图已通过 0 / 4 张", "声音合成方式", "独立旁白与环境声"} {
-		if !tt.HasText(want) {
-			t.Errorf("broll step3 missing %q", want)
-		}
+	scrollToClick(t, tt, "商品单图")
+	if !a.project.SingleProduct(a.shot) || tt.HasText("删除此镜") {
+		t.Fatal("single product mode not selected")
+	}
+	if _, total := a.shotApprovedImageCount(a.shotID); total != 1 {
+		t.Fatal("pending selection requires extra images")
+	}
+	scrollToClick(t, tt, "多分镜")
+	if !tt.HasText("镜 4（12-15s）") {
+		t.Fatal("storyboard lost")
 	}
 	saveShot(t, tt, "broll-step3")
-
-	a.config["video_provider"] = "aliyun"
-	studio.Obj(studio.Obj(a.config["videos"])["aliyun"])["model"] = "wan2.2-s2v"
-	tt.Frame()
-	if !tt.HasText("不支持不出镜多图旁白带货") {
-		t.Fatal("expected wan2.2-s2v incompatibility warning in broll step3")
-	}
-	scrollToClick(t, tt, "切换 MiniMax H3-Lite")
-	if studio.Str(a.config["video_provider"]) != "minimax" {
-		t.Fatalf("expected quick switch to minimax, got %v", a.config["video_provider"])
-	}
-
-	// Step 4: Export audio track strategy includes mix preset.
-	if e = tt.Click("导出成品"); e != nil {
+	if e = tt.Click("审片与导出"); e != nil {
 		t.Fatal(e)
 	}
-	if !tt.HasText("导出成品 MP4") || !tt.HasText("导出音轨策略") {
-		t.Fatal("broll step4 missing export headings")
-	}
-	if tt.HasText("批量导出") || tt.HasText("批量保存原片") {
-		t.Fatal("broll step4 should not show batch export buttons")
+	if !tt.HasText("导出成品 MP4") || tt.HasText("混合") {
+		t.Fatal("incorrect export workflow")
 	}
 	saveShot(t, tt, "broll-step4")
-	scrollToClick(t, tt, "自动匹配")
-	if !tt.HasText("配音混合原片声音") {
-		t.Fatal("broll step4 export audio strategy popup missing mix option")
-	}
-	if e = tt.Click("配音混合原片声音"); e != nil {
-		t.Fatal(e)
-	}
-	if studio.Str(studio.Obj(a.config["output"])["audio_track"]) != "mix" {
-		t.Fatalf("expected output audio_track mix after select, got %v", studio.Obj(a.config["output"])["audio_track"])
-	}
 }
